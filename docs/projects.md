@@ -6,29 +6,18 @@
 
 ## 接入自己的数据
 
-在可信私人副本根目录创建 `monitor.local.mjs`。下面的例子从管理机用户目录读取聚合数字。先启动已有的采集程序，让它把 JSON 更新到 `~/.local/share/CueUp/feed.json`。设备 ID 应与私人清单一致。关闭普通前台服务后运行 `node monitor.local.mjs`，打开 [项目页](http://127.0.0.1:4178/#projects)。
+在可信私人副本中参考 [examples/monitor.rs](../examples/monitor.rs) 注册项目。示例读取管理机的 `~/.local/share/CueUp/feed.json`，设备 ID 为 `research`。先让现有采集器写入下方格式的汇总数字。设备必须存在于私人清单中。停止原服务，再运行下面的命令。
 
-```js
-import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { createDesk } from './scripts/serve.mjs'
-import { collect, loadDevices } from './src/collect.mjs'
-import { withProjects } from './src/projects.mjs'
-import { withReceipts } from './src/receipts.mjs'
-
-const rows = await loadDevices()
-const definitions = [{
-  id: 'feed', project: '资料同步', title: '订阅源同步', device: 'research',
-  evidence: '输入为上游更新时间，结束为解析程序返回时间。',
-  read: async () => JSON.parse(await readFile(join(homedir(), '.local/share/CueUp/feed.json'), 'utf8'))
-}]
-const server = await createDesk(async () =>
-  withProjects(await collect(rows), definitions), withReceipts)
-server.listen(4178, '127.0.0.1')
+```sh
+cargo run --release --locked --example monitor -- serve
 ```
 
-把 `withReceipts` 作为第二个参数单独传入，以便查询本机回执时无需重新采集设备。每个数据来源各配置一项。名称、项目和设备来自本机定义，`read` 只提供如下数字和 UTC 时间。示例使用固定时间，会显示过期。真实接入时请使用实际观测时间。没有输入或结束记录时，对应时间填 `null`。
+打开[项目页](http://127.0.0.1:4178/#projects)。每个来源配置一个 `Project`，包含项目名、设备 ID、标题和受信任的读取器。默认可执行文件不注册任何项目。旧版 `monitor.local.mjs` 需要迁移，原有脚本和真实数据请留在私人目录。
+
+- `Reader::LocalJson` 从用户数据目录读取单个 JSON 文件，上限 8 KiB。不能传路径、符号链接或命令。
+- `Reader::WorkerPython` 供已有 SSH 读取器使用。仅在可信私人构建中，将审阅过的固定 Python 源码和对应设备的 ID、类型、别名编译进启动器。Mac 工作机使用 `/opt/homebrew/bin/python3`，Windows 使用 `python`。设备与清单一致才会采集。脚本经标准输入送入隔离模式，仅返回下方 JSON，限时 12 秒、上限 8 KiB。不要发布私人构建、清单或脚本。
+
+每次获取状态会从本地日志合并回执，不会触发远端采集。名称、项目和设备来自本机定义。以下示例使用固定时间，会显示过期。实际接入时请使用 UTC 观测时间。没有输入或结束记录时，对应时间填 `null`。
 
 ```json
 {

@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { createDesk } from '../scripts/serve.mjs'
-import { collect, inventory } from '../src/collect.mjs'
-import { dataDirectory } from '../src/paths.mjs'
+import { createDesk } from './reference/serve.mjs'
+import { collect, inventory } from './reference/collect.mjs'
+import { dataDirectory } from './reference/paths.mjs'
 import { join } from 'node:path'
 
 test('新安装使用 CueUp，只有旧目录时继续使用原清单，两个目录不混用',()=>{

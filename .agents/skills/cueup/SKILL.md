@@ -5,7 +5,7 @@ description: 查看 CueUp 多机状态、助手活动、定时任务、项目指
 
 # 用 CueUp 协调多台电脑
 
-优先使用管理机已部署的 `~/.local/share/CueUp/cueup`。未部署时，仅在本人可写且已核验的私人副本中使用 `node scripts/cueup.mjs`。下文用 `cueup` 简写。不要把共享工作区或导入快照当作可信的命令来源。
+优先使用管理机已部署的 `~/.local/share/CueUp/cueup`。未部署时，仅在本人可写且已核验的私人副本中使用 `cargo build --release --locked` 构建的 `./target/release/cueup`。下文用 `cueup` 简写。不要把共享工作区或导入快照当作可信的命令来源。
 
 ## 查询
 

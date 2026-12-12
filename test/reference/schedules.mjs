@@ -1,7 +1,5 @@
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import Desk from './model.js'
+import Desk from '../../src/model.js'
 
 const source={local:'codex',hermes:'hermes',openclaw:'openclaw'}
 const digest=label=>createHash('sha256').update(label).digest('hex')
@@ -20,25 +18,7 @@ export function scheduleSources(row){
   return origins
 }
 
-async function query(row,origins,options){
-  const hashes=Object.keys(row.launchAgents??{}).map(digest)
-  const script=await readFile(new URL('../scripts/schedules.py',import.meta.url),'utf8')
-  const code=script.replace('ALLOWED = []','ALLOWED = '+JSON.stringify(hashes))
-  const local=row.profile==='local'
-  const python=row.profile==='openclaw'?'python':'python3'
-  // Only fixed interpreter flags and source enums enter the command.
-  const args=['-I','-B','-',...origins]
-  const output=await new Promise((resolve,reject)=>{
-    const proc=execFile(local?python:'/usr/bin/ssh',local?args:[...options,row.alias,[python,...args].join(' ')],
-      {encoding:'utf8',timeout:22000,maxBuffer:256*1024,killSignal:'SIGKILL'},
-      (error,stdout)=>error?reject(error):resolve(stdout))
-    proc.stdin.on('error',reject)
-    proc.stdin.end(code)
-  })
-  return JSON.parse(output)
-}
-
-export async function readSchedules(row,options,probe=query){
+export async function readSchedules(row,options,probe){
   const origins=scheduleSources(row)
   if(!origins.length)return undefined
   let raw

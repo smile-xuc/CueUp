@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { once } from 'node:events'
 import Desk from '../src/model.js'
-import { dispatch, check } from '../scripts/cueup.mjs'
-import { receipts } from '../src/receipts.mjs'
-import { createDesk } from '../scripts/serve.mjs'
+import { dispatch, check } from './reference/cueup.mjs'
+import { receipts } from './reference/receipts.mjs'
+import { createDesk } from './reference/serve.mjs'
 
 const sample=()=>Desk.validate(JSON.parse(readFileSync(new URL('../examples/demo.json',import.meta.url))))
 const target={id:'mini',profile:'hermes',name:'Example',alias:'example-lab',dispatch:true}

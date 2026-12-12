@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dispatch } from '../scripts/cueup.mjs'
-import { collect } from '../src/collect.mjs'
-import { withProjects } from '../src/projects.mjs'
-import { reconcile } from '../src/activity.mjs'
-import { receipts } from '../src/receipts.mjs'
+import { dispatch } from './reference/cueup.mjs'
+import { collect } from './reference/collect.mjs'
+import { withProjects } from './reference/projects.mjs'
+import { reconcile } from './reference/activity.mjs'
+import { receipts } from './reference/receipts.mjs'
 import Desk from '../src/model.js'
 
 const rows=[

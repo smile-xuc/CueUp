@@ -1,4 +1,4 @@
-import Desk from './model.js'
+import Desk from '../../src/model.js'
 
 // Only trusted launchers supply the definitions. A reader can return metrics, never HTML or commands.
 export async function withProjects(snapshot, definitions, now = Date.now()) {

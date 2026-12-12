@@ -4,15 +4,15 @@
 
 ## 先看，再决定是否派单
 
-在管理机的私人、可信 CueUp 副本内运行。旧命令 `node scripts/crew.mjs` 继续可用。前三条需要本机服务。check 只连接指定设备，plan 只读本机清单。
+在管理机的私人、可信 CueUp 副本内运行。先执行 `cargo build --locked --release`。旧命令 `node scripts/crew.mjs` 通过 Cargo 转到原生 CLI。前三条需要本机服务。check 只连接指定设备，plan 只读本机清单。
 
 ```sh
-node scripts/cueup.mjs brief
-node scripts/cueup.mjs status
-node scripts/cueup.mjs refresh
-node scripts/cueup.mjs check research
-node scripts/cueup.mjs plan research --project 周报
-node scripts/cueup.mjs plan test
+./target/release/cueup brief
+./target/release/cueup status
+./target/release/cueup refresh
+./target/release/cueup check research
+./target/release/cueup plan research --project 周报
+./target/release/cueup plan test
 ```
 
 - `brief` 返回设备与项目摘要以及最多五条任务状态。超过五分钟会标注 `expired`，总览和简报排除过期项目。
@@ -27,12 +27,12 @@ node scripts/cueup.mjs plan test
 
 ```sh
 printf '%s\n' '给下面三个标题拟一个统一的栏目名。春游、露营、徒步。只返回标题。' |
-  node scripts/cueup.mjs send research --project 周报 --confirm
+  ./target/release/cueup send research --project 周报 --confirm
 ```
 
 ```sh
 printf '%s\n' '拟一份三项的浏览器兼容性检查清单。仅回复文字。' |
-  node scripts/cueup.mjs send test --confirm
+  ./target/release/cueup send test --confirm
 ```
 
 `--confirm` 表示本次调用方确认，无法代替操作者的授权。不要把它放入无人审核的消息转发器。助手会沿用目标机上的权限、工具和模型服务。发送给助手的内容和返回值有可能保存在原助手、模型服务或调用方的会话里。
@@ -44,7 +44,7 @@ printf '%s\n' '拟一份三项的浏览器兼容性检查清单。仅回复文�
 | macOS · [Hermes](https://hermesagent.com/docs/reference/cli-commands) | `~/.local/bin/hermes chat --query-file - --oneshot --quiet` | `~/.local/bin/hermes chat --help` 应列出这三个参数 |
 | Windows · [OpenClaw](https://docs.openclaw.ai/cli/agent) | `openclaw.cmd agent --session-key agent:main:cueup-<uuid> --message-file - --json` | `openclaw.cmd agent --help` 应支持会话键与标准输入。仅支持已配置的 `main` 助手，UUID 由本机生成 |
 
-这些命令由 [CLI](../scripts/cueup.mjs) 经 SSH 启动。Hermes 使用新的单轮调用，OpenClaw 每次生成独立会话键。CLI 未请求将回复投递至聊天渠道。原有 Telegram 对话可以独立使用。Linux 和本机 Codex 目前只检查命令是否可用。
+这些命令由 [CLI](../src/dispatch.rs) 经 SSH 启动。Hermes 使用新的单轮调用，OpenClaw 每次生成独立会话键。CLI 未请求将回复投递至聊天渠道。原有 Telegram 对话可以独立使用。Linux 和本机 Codex 目前只检查命令是否可用。
 
 ### 如何知道收到了结果
 

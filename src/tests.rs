@@ -1,0 +1,130 @@
+use super::*;
+use model::{Snapshot, TTL};
+use serde_json::{Value, json};
+
+fn sample() -> Snapshot {
+    serde_json::from_str(include_str!("../examples/demo.json")).unwrap()
+}
+#[test]
+fn snapshot_report_and_brief_agree() {
+    let db = sample();
+    db.validate().unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339(&db.captured_at)
+        .unwrap()
+        .timestamp_millis();
+    let info = brief::overview(&db, now);
+    assert_eq!(info["reached"], 4);
+    assert_eq!(info["sessions"], 22);
+    assert_eq!(info["pending"], 3);
+    assert_eq!(
+        info["schedules"],
+        json!({"sources":4,"missing":0,"total":9,"enabled":7,"paused":1,"complete":1,"running":0,"errors":1})
+    );
+    assert_eq!(info["projects"][0]["calls"], 36);
+    assert!(!info.to_string().contains("evidence"));
+    let old = brief::overview(&db, now + TTL + 1);
+    assert_eq!(old["schedules"]["missing"], 4);
+    assert_eq!(old["projects"][0]["total"], 0);
+    assert_eq!(old["sessions"], Value::Null);
+    let html = report::offline(None).unwrap();
+    let seed = html
+        .split("id=\"data\" type=\"application/json\">")
+        .nth(1)
+        .unwrap()
+        .split("</script>")
+        .next()
+        .unwrap();
+    let seed: Value = serde_json::from_str(seed).unwrap();
+    assert_eq!(seed["snapshot"], serde_json::to_value(db).unwrap());
+    assert_eq!(seed["live"], false);
+    assert_eq!(seed["example"], true);
+}
+#[test]
+fn imported_reports_and_probes_are_closed_schemas() {
+    for (path, field, value) in [
+        ("/devices/0", "alias", json!("alias")),
+        ("/devices/1/activity/groups/0", "content", json!("private")),
+        ("/devices/1/schedules/0/jobs/0", "prompt", json!("private")),
+        (
+            "/devices/1/schedules/0/jobs/0",
+            "title",
+            json!("https://example.org"),
+        ),
+        ("/devices/1/schedules/0/jobs/0", "rate", json!("arbitrary")),
+        ("/devices/1", "name", json!("</script>")),
+        ("/devices/1", "id", json!("studio")),
+        ("/runs/0", "device", json!("missing")),
+        ("/runs/5/metrics/buckets/0", "calls", json!(300)),
+    ] {
+        let mut db = serde_json::to_value(sample()).unwrap();
+        db.pointer_mut(path).unwrap()[field] = value;
+        assert!(
+            report::offline(Some(db.to_string().as_bytes())).is_err(),
+            "{path}/{field}"
+        );
+    }
+}
+#[test]
+fn stale_is_distinct_from_empty_or_opted_out() {
+    let before = sample();
+    let mut latest = before.clone();
+    latest.devices[1].activity = Some(None);
+    latest.devices[1].schedules[0].jobs = None;
+    latest.devices[1].schedules[0].stale = true;
+    latest.devices[0].schedules.clear();
+    latest.runs[5].metrics = Some(None);
+    latest.runs[5].state = "unknown".into();
+    latest.reconcile(&before);
+    assert!(
+        latest.devices[1]
+            .activity
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .stale
+    );
+    assert_eq!(
+        latest.devices[1].schedules[0].jobs.as_ref().unwrap().len(),
+        4
+    );
+    assert!(latest.devices[0].schedules.is_empty());
+    assert_eq!(latest.runs[5].state, "stale");
+    latest.validate().unwrap();
+    let mut empty = before.clone();
+    empty.devices[1].schedules[0].jobs = Some(vec![]);
+    empty.reconcile(&latest);
+    assert!(
+        empty.devices[1].schedules[0]
+            .jobs
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+}
+#[test]
+fn config_is_strict_and_does_not_include_aliases_in_snapshots() {
+    let valid = json!({"id":"lab","name":"Lab","alias":"lab-private","profile":"hermes","schedules":true,"launchAgents":{"org.example.index":"Index"}});
+    let rows = config::parse(json!([valid]).to_string().as_bytes()).unwrap();
+    let public = serde_json::to_string(&rows[0].device()).unwrap();
+    assert!(!public.contains("lab-private") && !public.contains("org.example"));
+    for (k, v) in [
+        ("alias", json!("-oOption")),
+        ("alias", json!("foo;echo")),
+        ("observe", json!(null)),
+        ("command", json!("unsafe")),
+        ("profile", json!("linux")),
+        ("launchAgents", json!({"org.example;test":"Index"})),
+    ] {
+        let mut row = valid.clone();
+        row[k] = v;
+        assert!(config::parse(json!([row]).to_string().as_bytes()).is_err());
+    }
+}
+#[tokio::test]
+async fn process_output_is_bounded() {
+    use tokio::process::Command;
+    let cmd = || Command::new("/bin/cat");
+    assert_eq!(process::run(cmd(), b"abc", 1, 3).await.unwrap(), b"abc");
+    assert!(process::run(cmd(), b"abcd", 1, 3).await.is_err());
+}

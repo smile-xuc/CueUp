@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import Desk from '../src/model.js'
-import { collect, inventory } from '../src/collect.mjs'
-import { parseActivity, hermesQuery, reconcile } from '../src/activity.mjs'
+import { collect, inventory } from './reference/collect.mjs'
+import { parseActivity, hermesQuery, reconcile } from './reference/activity.mjs'
 import { report } from '../scripts/report.mjs'
 
 const now = new Date().toISOString()

@@ -10,7 +10,9 @@ CueUp 是一个本地优先的个人多机 AI 工作台。你可以从 Codex 把
 
 ![CueUp 总览，使用虚构的项目、设备和任务](docs/overview.png)
 
-## 当前开发版 · v0.3.0-dev.2
+## 当前开发版 · v0.3.0-dev.3
+
+本机服务、设备采集、回执、派单 CLI 和离线报告生成器已迁移到 Rust。网页资源嵌入可执行文件，浏览器继续运行原来的 JavaScript。工作机沿用现有的 SSH 和只读探针，无需安装 Rust。
 
 公开稳定版仍是 [v0.2.0](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0)。总览、定时任务、简报和带项目的回执需要使用当前源码。
 
@@ -41,18 +43,21 @@ CueUp 面向已经有多台电脑、独立助手和聊天入口的个人。第�
 
 ## 快速开始
 
-**离线预览**，运行 `npm run build` 并打开 `dist/index.html`。预览只含虚构设备与任务。
-
-**在本机运行**，需要 Node.js 20 或更新版本，无需安装第三方依赖。运行测试另需 Python 3.9 或更新版本及其标准库 sqlite3。请把代码放在只有你能修改的可信目录。
+管理机支持 macOS 和 Linux。请在只有自己能修改的可信目录里，用 Rust 1.88 或更新版本和 Cargo 构建。首次构建会按 `Cargo.lock` 下载依赖。运行编译好的服务和 CLI 无需 Node.js 或 Cargo。
 
 ```sh
 git clone https://github.com/smile-xuc/CueUp.git
 cd CueUp
-npm test
-npm start
+cargo test --locked
+cargo build --release --locked
+./target/release/cueup serve
 ```
 
 打开 [http://127.0.0.1:4178/](http://127.0.0.1:4178/)。默认只检查当前电脑。在线工作台只加载你的设备数据。按 Ctrl+C 停止前台服务。
+
+**离线预览**，构建后运行 `./target/release/cueup build` 并打开 `dist/index.html`。预览只含虚构设备与任务。
+
+**从 Node.js 版升级**，停止旧服务后再启动新版本。清单、回执、SSH 别名和端口沿用原配置。旧命令行入口会通过 Cargo 启动 Rust，频繁调用请直接运行二进制文件。自定义 Node.js 项目读取器需要[迁移到 Rust 启动器](docs/projects.md)。活动采集、派单和计划读取仍分别授权。
 
 ## 接入设备
 
@@ -94,10 +99,10 @@ npm start
 项目内置 [CueUp 技能](.agents/skills/cueup/SKILL.md)。让 Codex 先从可信的管理机副本中查看简报，需要新数据时再刷新。可独立检查目标机的命令参数，随后预览带项目名的派单。
 
 ```sh
-node scripts/cueup.mjs brief
-node scripts/cueup.mjs refresh
-node scripts/cueup.mjs check research
-node scripts/cueup.mjs plan research --project 周报
+./target/release/cueup brief
+./target/release/cueup refresh
+./target/release/cueup check research
+./target/release/cueup plan research --project 周报
 ```
 
 以上命令不调用模型。派单默认关闭。确需执行时，在对应设备上配置 `"dispatch": true`，并在单次调用中明确确认。任务通过标准输入送达目标机，助手仍使用原有工具和权限。网页可见时每 5 秒同步本机缓存和回执，无需额外 SSH 检查。派单可能产生模型费用，超时请先核对原机。
@@ -107,13 +112,13 @@ node scripts/cueup.mjs plan research --project 周报
 ## 离线使用
 
 ```sh
-npm run build
+./target/release/cueup build
 ```
 
 打开 `dist/index.html`，点击「导入快照」并选择符合 [示例格式](examples/demo.json) 的 JSON 文件。导入只在当前页面生效。也可以把合成示例生成独立报告。
 
 ```sh
-node scripts/report.mjs --stdin < examples/demo.json > demo-report.local.html
+./target/release/cueup report --stdin < examples/demo.json > demo-report.local.html
 ```
 
 输入上限 512 KiB。报告会嵌入完整输入。真实报告和设备清单请保存在共享目录与代码库之外，展示前先检查每段摘要。详见 [安全边界](SECURITY.md)。
