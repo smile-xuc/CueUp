@@ -1,0 +1,111 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { once } from 'node:events'
+import Desk from '../src/model.js'
+import { dispatch, check } from '../scripts/crew.mjs'
+import { receipts } from '../src/receipts.mjs'
+import { createDesk } from '../scripts/serve.mjs'
+
+const sample=()=>Desk.validate(JSON.parse(readFileSync(new URL('../examples/demo.json',import.meta.url))))
+const target={id:'mini',profile:'hermes',name:'Example',alias:'example-lab',dispatch:true}
+
+test('总览和简报按项目聚合，过期读数保留缺失数，隐藏旧的运行状态',()=>{
+  const db=sample(), now=Date.parse(db.capturedAt)
+  const fresh=Desk.overview(db,now)
+  assert.equal(fresh.sessions,22)
+  assert.equal(fresh.reached,4)
+  assert.equal(fresh.missing,1)
+  assert.equal(fresh.pending,3)
+  assert.deepEqual(fresh.projects,[{project:'资料同步',fresh:4,total:5,calls:36,failed:1,missing:0,latest:'2026-12-12T01:28:00Z'}])
+  assert.doesNotMatch(JSON.stringify(fresh),/evidence|title|buckets|alias|采集/)
+  db.runs.at(-1).state='stale'
+  const partial=Desk.overview(db,now)
+  assert.equal(partial.projects[0].total,3)
+  assert.equal(partial.projects[0].calls,24)
+  assert.equal(partial.projects[0].missing,1)
+  const old=Desk.overview(db,now+300001)
+  assert.equal(old.expired,true)
+  assert.equal(old.reached,null)
+  assert.equal(old.sessions,null)
+  assert.equal(old.projects[0].missing,2)
+  assert.equal(old.projects[0].total,0)
+  assert.ok(old.devices.every(d=>d.link==='unknown' && !d.lastAt))
+})
+
+test('时段与全天的调用、失败数必须一致，兼容旧读数',()=>{
+  const db=sample()
+  const m=db.runs.at(-1).metrics
+  for(const change of [
+    v=>v.buckets.pop(), v=>v.buckets[0].calls++, v=>v.buckets[0].failed=2,
+    v=>v.buckets[1].failed++, v=>v.buckets[0].raw='private', v=>v.buckets[2].calls=-1
+  ]){
+    const value=structuredClone(m)
+    change(value)
+    assert.throws(()=>Desk.monitorState(value))
+  }
+  delete m.buckets
+  assert.doesNotThrow(()=>Desk.validate(db))
+})
+
+test('派单项目只由管理机指定，项目和任务不进命令，回复无法重新归属',async()=>{
+  const project='产品验收'
+  const log=[]
+  const args=['--project',project]
+  const plan=await dispatch([target],['plan',target.id,...args])
+  assert.equal(plan.project,project)
+  const result=await dispatch([target],['send',target.id,...args,'--confirm'],['private task'],async (command,body)=>{
+    assert.doesNotMatch(command.join(' '),/产品验收|private task/)
+    assert.equal(body,'private task')
+    return 'private reply'
+  },(id,device,phase,project)=>log.push({id,device,phase,project,at:1000+log.length*2000}))
+  const json=log.map(v=>JSON.stringify(v)).join('\n')
+  assert.doesNotMatch(json,/private/)
+  const db=sample()
+  const current=receipts(db,json,5000)
+  const receipt=current.runs.at(-1)
+  assert.equal(receipt.id,'cli-'+result.receipt)
+  assert.equal(receipt.state,'review')
+  assert.equal(receipt.project,project)
+  assert.match(receipt.evidence,/2 秒/)
+  const bad=json+'\n'+JSON.stringify({...log[0],project:'另一组',at:4000})
+  assert.deepEqual(receipts(db,bad,5000),current)
+  for(const name of ['',' a','a/b','a;echo','x'.repeat(25),'<input>','sk-example']){
+    await assert.rejects(dispatch([target],['plan',target.id,'--project',name]))
+  }
+})
+
+test('check 单独核验目标机命令参数，缺少参数不能通过，不会启动对话',async()=>{
+  const inspector=async (args,stdin,timeout)=>{
+    assert.equal(args.at(-2),target.alias)
+    assert.match(args.at(-1),/chat --help$/)
+    assert.equal(stdin,'')
+    assert.equal(timeout,22000)
+    return ' --query-file PARAM --oneshot --quiet\nprivate'
+  }
+  const result=await check([target],target.id,inspector)
+  assert.equal(result.supported,true)
+  assert.doesNotMatch(JSON.stringify(result),/private|alias/)
+  const win={...target,profile:'openclaw'}
+  assert.equal((await check([win],target.id,async()=>'--message-file - --json')).supported,false)
+  await assert.rejects(check([target],'elsewhere',inspector))
+})
+
+test('回执轮询无需 SSH，能看到派单状态变化，读取异常不影响上次快照',async t=>{
+  let checks=0,log='',bad=false
+  const service=await createDesk(async()=>{checks++;return sample()},db=>bad?{...db,private:'hidden'}:receipts(db,log,5000))
+  service.listen(0,'127.0.0.1')
+  await once(service,'listening')
+  t.after(()=>{service.closeAllConnections();service.close()})
+  const get=()=>fetch('http://127.0.0.1:'+service.address().port+'/api/status',{headers:{'X-CrewUP':'status'}})
+  const item={id:'b'.repeat(32),device:target.id,at:1000}
+  log=JSON.stringify({...item,phase:'start',project:'验收'})
+  assert.equal((await (await get()).json()).runs.at(-1).state,'waiting')
+  log+='\n'+JSON.stringify({...item,phase:'reply',at:2000})
+  assert.equal((await (await get()).json()).runs.at(-1).state,'review')
+  bad=true
+  assert.equal((await get()).status,503)
+  bad=false
+  assert.equal((await (await get()).json()).runs.at(-1).project,'验收')
+  assert.equal(checks,1)
+})

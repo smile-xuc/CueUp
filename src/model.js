@@ -9,13 +9,24 @@
   const stamp=s=>typeof s==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(s) && Number.isFinite(Date.parse(s))
   function monitorState(m){
     if (m===null) return 'unknown'
-    fields(m,['asOf','fresh','total','windowMinutes','lastInputAt','lastFinishedAt','calls24h','failed24h'])
+    fields(m,['asOf','fresh','total','windowMinutes','lastInputAt','lastFinishedAt','calls24h','failed24h','buckets'])
     const counter=x=>Number.isSafeInteger(x) && x>=0 && x<1e9
     expect(stamp(m.asOf) && [m.total,m.fresh,m.windowMinutes,m.calls24h,m.failed24h].every(counter) &&
       m.total>0 && m.fresh<=m.total && m.failed24h<=m.calls24h && m.windowMinutes>0 && m.windowMinutes<=10080 &&
       [m.lastInputAt,m.lastFinishedAt].every(v=>v===null || (stamp(v) && Date.parse(v)<=Date.parse(m.asOf)+30000)) &&
       (!m.fresh || (m.lastInputAt && Date.parse(m.asOf)-Date.parse(m.lastInputAt)<=m.windowMinutes*60000)),
       '项目指标无效')
+    if(m.buckets!==undefined){
+      expect(Array.isArray(m.buckets) && m.buckets.length===6,'项目需提供 6 个时段')
+      let calls=0,failed=0
+      for(const bucket of m.buckets){
+        fields(bucket,['calls','failed'])
+        expect(counter(bucket.calls) && counter(bucket.failed) && bucket.failed<=bucket.calls,'项目时段无效')
+        calls+=bucket.calls
+        failed+=bucket.failed
+      }
+      expect(calls===m.calls24h && failed===m.failed24h,'项目时段与合计不符')
+    }
     return m.fresh<m.total ? 'delayed' : m.failed24h ? 'errors' : 'current'
   }
   function validateActivity(a){
@@ -96,7 +107,48 @@
       pending: entries.filter(r => ['waiting','review','unknown','delayed','errors','stale'].includes(r.state)).length
     }
   }
-  const api = { state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState }
+  function overview(db,now=Date.now()){
+    const expired=now-Date.parse(db.capturedAt)>300000
+    const channelsByDevice=activityRows(db)
+    const current=channelsByDevice.filter(row=>!row.device.activity.stale && !expired)
+    const monitors=db.runs.filter(r=>r.source==='monitor')
+    const byProject=new Map()
+    for(const r of monitors){
+      if(!byProject.has(r.project)) byProject.set(r.project,{
+        project:r.project,fresh:0,total:0,calls:0,failed:0,missing:0,latest:null
+      })
+      const group=byProject.get(r.project)
+      const m=r.metrics
+      if(!m || r.state==='stale' || expired || now-Date.parse(m.asOf)>300000){
+        group.missing++
+        continue
+      }
+      group.fresh+=m.fresh
+      group.total+=m.total
+      group.calls+=m.calls24h
+      group.failed+=m.failed24h
+      if(m.lastInputAt && (!group.latest || Date.parse(m.lastInputAt)>Date.parse(group.latest))) group.latest=m.lastInputAt
+    }
+    const tasks=db.runs.filter(r=>r.source!=='monitor')
+    const observed=db.devices.filter(d=>d.activity!==undefined)
+    return {
+      capturedAt:db.capturedAt,expired,
+      reached:expired?null:summary(db).reached,
+      sessions:expired || !observed.some(d=>d.activity && !d.activity.stale) ? null :
+        current.reduce((n,g)=>n+g.count,0),
+      limited:observed.some(d=>d.activity?.limited && !d.activity.stale),
+      missing:observed.filter(d=>!d.activity || d.activity.stale || expired).length,
+      devices:db.devices.map(d=>{
+        const last=current.find(g=>g.device.id===d.id)
+        return {id:d.id,runtime:d.runtime,check:expired?'unknown':d.check,link:expired?'unknown':d.link,
+          ...(last?{channel:last.channel,lastAt:last.lastAt,signal:last.signal}:{})}
+      }),
+      projects:Array.from(byProject.values()),
+      pending:summary(db,tasks).pending,
+      tasks:tasks.slice(0,5).map(({id,device,project,state})=>({id:id.slice(0,10),device,project,state}))
+    }
+  }
+  const api = { state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview }
   if (typeof module !== 'undefined') module.exports = api
   else root.Desk = api
 })(globalThis)

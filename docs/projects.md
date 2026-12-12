@@ -24,11 +24,11 @@ const definitions = [{
   read: async () => JSON.parse(await readFile(join(homedir(), '.local/share/CrewUP/feed.json'), 'utf8'))
 }]
 const server = await createDesk(async () =>
-  withReceipts(await withProjects(await collect(rows), definitions)))
+  withProjects(await collect(rows), definitions), withReceipts)
 server.listen(4178, '127.0.0.1')
 ```
 
-每个数据来源各配置一项。名称、项目和设备来自本机定义，`read` 只提供如下数字和 UTC 时间。示例使用固定时间，会显示过期。真实接入时请使用实际观测时间。没有输入或结束记录时，对应时间填 `null`。
+把 `withReceipts` 作为第二个参数单独传入，以便查询本机回执时无需重新采集设备。每个数据来源各配置一项。名称、项目和设备来自本机定义，`read` 只提供如下数字和 UTC 时间。示例使用固定时间，会显示过期。真实接入时请使用实际观测时间。没有输入或结束记录时，对应时间填 `null`。
 
 ```json
 {
@@ -46,6 +46,10 @@ server.listen(4178, '127.0.0.1')
 `fresh` 是 `total` 路输入中最近 `windowMinutes` 分钟有更新的路数。`lastInputAt` 取各路输入最新值。`lastFinishedAt` 可包含失败的结束时间。`calls24h` 和 `failed24h` 按近一天开始的调用计算，同一来源的统计口径要保持一致。每个项目应选择互不重叠的来源。
 
 无法读取或校验失败时，当前进程只保留该来源的上次有效结果，标注过期。采集时间早于本次检查五分钟以上也会标注过期。过期读数不计入本次项目汇总。服务没有后台定时器，界面以最近一次检查为准。
+
+## 可选的分时图
+
+在指标对象中加入 `buckets` 数组，每项形如 `{"calls":2,"failed":0}`。按时间从早到晚提供六组，每组四小时，最后一组结束于 `asOf`。失败数是调用数的子集。各组的两项合计须分别等于 `calls24h` 和 `failed24h`。上游只提供全天总数时，省略该字段，界面不补造趋势。参考[演示数据](../examples/demo.json)。
 
 ## 资源与权限
 

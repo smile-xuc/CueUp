@@ -23,7 +23,7 @@
   <p id="age" class="warning" role="status" hidden>上次检查已超过 5 分钟。以下为采集时的状态，请刷新设备查看近况。</p>
   <div class="intro"><div><div class="eyebrow" id="mode"></div><h1 id="heading"></h1><p id="caption"></p></div><div class="count" id="count"></div></div>
   <div class="bar">
-    <nav aria-label="工作台视图"><button id="devices">设备</button><button id="activity">活动</button><button id="projects">项目</button></nav>
+    <nav aria-label="工作台视图"><button id="overview">总览</button><button id="devices">设备</button><button id="activity">活动</button><button id="projects">项目</button></nav>
     <div class="options">
       <label id="timer" hidden><input type="checkbox" id="auto">每分钟刷新</label>
       <select id="channel" aria-label="筛选活动入口" hidden></select>
@@ -31,12 +31,14 @@
     </div>
   </div>
   <div id="notice" role="status" hidden></div>
-  <div class="columns">
+  <div id="journalError" class="warning" role="status" hidden>本机回执暂时无法同步，当前显示上次的记录。</div>
+  <div id="home" hidden></div>
+  <div class="columns" id="workspace">
     <section id="list" aria-label="记录"></section>
     <aside aria-live="polite" id="detail"></aside>
   </div>
 </main>
-<footer class="wrap"><span>CrewUP · 本地只读 · v0.2.0</span><span id="date" aria-live="polite"></span></footer>
+<footer class="wrap"><span>CrewUP · 本地只读 · v0.3.0-dev.1</span><span id="date" aria-live="polite"></span></footer>
 <script id="data" type="application/json">__SEED__</script>
 <script>__CODE__</script>
 </body>

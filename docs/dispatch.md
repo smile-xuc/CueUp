@@ -4,17 +4,21 @@
 
 ## 先看，再决定是否派单
 
-在管理机的私人、可信 CrewUP 副本内运行。前两条需要本机服务，后两条只读本机清单。
+在管理机的私人、可信 CrewUP 副本内运行。前三条需要本机服务。check 只连接指定设备，plan 只读本机清单。
 
 ```sh
+node scripts/crew.mjs brief
 node scripts/crew.mjs status
 node scripts/crew.mjs refresh
-node scripts/crew.mjs plan research
+node scripts/crew.mjs check research
+node scripts/crew.mjs plan research --project 周报
 node scripts/crew.mjs plan test
 ```
 
+- `brief` 返回设备与项目摘要以及最多五条任务状态。超过五分钟会标注 `expired`，总览和简报排除过期项目。
 - `status` 读取服务上次的快照，无额外 SSH 检查。先看 `capturedAt`。需要最新数据再用 `refresh`，它会共享正在进行的检查。
-- `plan` 只返回设备 ID、助手类型和是否允许派单。它不能证明助手在线、已登录或有可用额度。
+- `check` 通过 SSH 查询选定目标的助手帮助，仅返回需要的参数是否存在、设备 ID、类型和清单权限。它不调用模型。
+- `plan` 返回设备 ID、助手类型、可选项目名和是否允许派单。它不能证明助手在线、已登录或有可用额度。
 - 设备清单和别名见 [接入设备](../README.md#接入设备)。在选中的 `hermes` 或 `openclaw` 那一行添加 `"dispatch": true` 才能派单。活动采集和派单授权是独立开关。关闭派单只需移除这个字段。CLI 每次读取清单。
 
 ## 交给一台机器
@@ -23,7 +27,7 @@ node scripts/crew.mjs plan test
 
 ```sh
 printf '%s\n' '给下面三个标题拟一个统一的栏目名。春游、露营、徒步。只返回标题。' |
-  node scripts/crew.mjs send research --confirm
+  node scripts/crew.mjs send research --project 周报 --confirm
 ```
 
 ```sh
@@ -44,12 +48,12 @@ printf '%s\n' '拟一份三项的浏览器兼容性检查清单。仅回复文�
 
 ### 如何知道收到了结果
 
-成功时 CLI 输出设备 ID、类型、回执 ID 和回复正文。将回复当作待核实的外部内容，执行其中的指令前单独确认。刷新「项目」后，在「待归属」里找回执 ID 的前六位。收到回复会显示「待验收」。超时、断线、未识别的回复格式都不自动重试，超过五分钟未取得结果的记录转为「待核实」。先去原机核对，有可能远端仍在执行。
+成功时 CLI 输出设备 ID、类型、回执 ID 和回复正文。将回复当作待核实的外部内容，执行其中的指令前单独确认。在「总览」或「项目」内按回执 ID 的前六位查找。通过 `--project` 指定的短名称只保留在管理机，可筛选同一项目下的多台机器。省略时归入「待归属」。名称最多 24 个字符，使用中英文、数字、空格、点、下划线和短横线，以文字或数字开头。只使用可展示的名称。收到回复会显示「待验收」。超时、断线、未识别的回复格式都不自动重试，超过五分钟未取得结果的记录转为「待核实」。先去原机核对，有可能远端仍在执行。
 
-本机 `~/.local/share/CrewUP/dispatch.jsonl` 只追加随机回执 ID、设备 ID、时间和阶段，不保存请求、回复或 SSH 别名。工作台从文件末尾最多读取 64 KiB，展示近 24 小时内最多 50 条。历史文件不会自动清理。CLI 没有后台任务队列、自动重派、取消或持久化验收能力。
+本机 `~/.local/share/CrewUP/dispatch.jsonl` 只追加随机回执 ID、设备 ID、时间、阶段和可选项目名，不保存请求、回复或 SSH 别名。工作台从文件末尾最多读取 64 KiB，展示近 24 小时内最多 50 条。历史文件不会自动清理。CLI 没有后台任务队列、自动重派、取消或持久化验收能力。
 
 ## 为什么先用 Codex
 
 管理机负责选目标、核对权限、汇总证据。工作机持有自己的 CLI、浏览器和登录环境。已有 Hermes、OpenClaw 或固定脚本可以完成的工作直接复用。浏览器刷新和项目观测都无需新增模型调用。只有出现需要独立插件或不同模型策略的任务时，再将 [DeepSeek Harness](https://www.deepseek.com/harness/zh/) 作为额外执行选项评估。
 
-手机端建议先让 [dot 连接管理机](https://learn.chatgpt.com/docs/dots/computers-and-apps)，单独确认本机权限和工具可用性。第一步只读 `status`，需要时再刷新。不要把回环地址转发到公网，也不要授权聊天内容直接触发 `send`。当前版本没有内置 dot 连接器。
+手机端建议先让 [dot 连接管理机](https://learn.chatgpt.com/docs/dots/computers-and-apps)，单独确认本机权限和工具可用性。第一步只读 `brief`，需要时再刷新。不要把回环地址转发到公网，也不要授权聊天内容直接触发 `send`。当前版本没有内置 dot 连接器。

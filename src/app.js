@@ -7,9 +7,10 @@
   $('pick').hidden = live
   $('snap').textContent = live ? '我的设备' : '本地快照'
   let snapshot = data.snapshot && validate(data.snapshot)
-  const firstTab = db => db?.devices.some(d=>d.activity!==undefined) ? 'activity' : 'devices'
-  let demo = !snapshot, tab = demo ? 'projects' : firstTab(snapshot), selected = '', project = '', channel = ''
-  if (live && ['#projects','#devices','#activity'].includes(location.hash)) tab=location.hash.slice(1)
+  const firstTab = db => live || db?.runs.some(r=>r.source==='monitor') ? 'overview' :
+    db?.devices.some(d=>d.activity!==undefined) ? 'activity' : 'devices'
+  let demo = !snapshot, tab = demo ? 'overview' : firstTab(snapshot), selected = '', project = '', channel = ''
+  if (live && ['#projects','#devices','#activity','#overview'].includes(location.hash)) tab=location.hash.slice(1)
   const sample = validate(data.sample)
   const evidence = {
     process: '采集时看到了助手进程，未验证它是否正在执行任务。',
@@ -130,6 +131,112 @@
     jump.onclick=()=>{tab='devices';selected=d.id;render()}
     detail.append(jump)
   }
+  function trend(m,full=false) {
+    const chart=node('span',full?'trend full':'trend')
+    const max=Math.max(1,...m.buckets.map(b=>b.calls))
+    const description=[]
+    m.buckets.forEach(({calls,failed},i)=>{
+      const start=Date.parse(m.asOf)-(6-i)*14400000
+      const label=time(start)+' 至 '+time(start+14400000)+' · '+calls+' 次调用，'+failed+' 次失败'
+      const bar=node('span','bucket')
+      bar.title=label
+      const value=node('span',failed?'bar-value failed':'bar-value')
+      value.style.height=(calls?Math.max(6,calls/max*100):0)+'%'
+      const track=node('span','track')
+      track.append(value)
+      if(full)bar.append(node('span','digits',String(calls)))
+      bar.append(track)
+      if(full)bar.append(node('span','tick',new Date(start).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})))
+      chart.append(bar)
+      description.push(label)
+    })
+    chart.setAttribute('role','img')
+    chart.setAttribute('aria-label',description.join('。'))
+    return chart
+  }
+  function renderOverview(db) {
+    const home=$('home')
+    const info=window.Desk.overview(db,live && !demo?Date.now():Date.parse(db.capturedAt))
+    const device=id=>db.devices.find(d=>d.id===id)
+    $('heading').textContent='工作总览'
+    $('caption').textContent='检查于 '+time(db.capturedAt)+' · '+(info.expired?'设备状态待刷新':
+      info.sessions===null?'暂无活动汇总':'近 24 小时有 '+info.sessions+(info.limited?'+':'')+' 个会话更新'+(info.missing?'，'+info.missing+' 台采集未更新':''))+
+      ' · '+info.pending+' 项工作待关注'
+    $('count').replaceChildren(node('strong','',info.expired?'—':info.reached+' / '+db.devices.length),node('span','','采集时可达'))
+    const go=(view,id='',scope='')=>{
+      selected=id
+      project=scope
+      channel=''
+      tab=view
+      render()
+      if(id && matchMedia('(max-width:850px)').matches)$('detail').scrollIntoView({block:'start'})
+    }
+    function panel(title,caption,view){
+      const card=node('section','panel')
+      const header=node('div','panel-heading')
+      const jump=node('button','see',caption+' →')
+      jump.onclick=()=>go(view)
+      header.append(node('h2','',title),jump)
+      card.append(header)
+      return card
+    }
+    const left=node('div','stack'),right=node('div','stack')
+    const projects=panel('定时项目','全部项目','projects')
+    for(const p of info.projects){
+      const heading=node('div','project-head')
+      const status=p.total ? p.fresh+' / '+p.total+' 路有更新'+(p.missing?' · 缺 '+p.missing+' 组':'') : '数据待更新'
+      heading.append(node('strong','',p.project),node('span','',status))
+      projects.append(heading)
+      for(const r of filter(db,'',p.project).filter(r=>r.source==='monitor')){
+        const m=r.metrics
+        const old=info.expired || r.state==='stale' || (m && live && !demo && Date.now()-Date.parse(m.asOf)>300000)
+        const b=node('button','monitor-row')
+        b.onclick=()=>go('projects',r.id,p.project)
+        const title=node('span','itemtitle')
+        title.append(node('strong','',r.title),node('small','',device(r.device).name+
+          (m?.lastInputAt?' · 输入 '+time(m.lastInputAt):'')))
+        b.append(title,m?.buckets && !old?trend(m):node('span','col',m && !old?m.calls24h+' 次调用':'—'),
+          old?pill('已过期','stale'):pill(state[r.state],r.state))
+        projects.append(b)
+      }
+      if(p.total)projects.append(node('p','metric-note','24h · '+p.calls+' 次调用，'+p.failed+' 次失败'+(p.missing?' · 已排除缺失组':'')+' · 点开查看时段'))
+    }
+    if(!info.projects.length)projects.append(node('p','muted','接入定时项目后，可以在这里查看输入更新和调用记录。'))
+    const tasks=panel('任务与回执','查看记录','projects')
+    const jobs=db.runs.filter(r=>r.source!=='monitor')
+    for(const r of jobs.slice(0,5)){
+      const b=node('button','summary-row')
+      const title=node('span','itemtitle')
+      title.append(node('strong','',r.project??'待归属'),node('small','',device(r.device).name+' · '+r.title))
+      b.append(title,pill(state[r.state],r.state))
+      b.onclick=()=>go('projects',r.id,r.project)
+      tasks.append(b)
+    }
+    if(!jobs.length)tasks.append(node('p','muted','暂无任务回执。通过管理机派单后，状态会在这里更新。'))
+    left.append(projects,tasks)
+    const machines=panel('设备与助手','查看设备','devices')
+    for(const d of info.devices){
+      const b=node('button','summary-row')
+      const title=node('span','itemtitle')
+      title.append(node('strong','',device(d.id).name),node('small','',d.runtime+' · '+check[d.check]))
+      b.append(icon(device(d.id).os),title,pill(info.expired?'待刷新':links[d.link],d.link))
+      b.onclick=()=>go('devices',d.id)
+      machines.append(b)
+    }
+    const activity=panel('最近活动','全部入口','activity')
+    const rows=activityRows(db).filter(r=>!r.device.activity.stale && !info.expired)
+    for(const g of rows.slice(0,3)){
+      const b=node('button','summary-row')
+      const title=node('span','itemtitle')
+      title.append(node('strong','',channels[g.channel]),node('small','',g.device.name+' · '+signals[g.signal]))
+      b.append(title,node('span','col',time(g.lastAt)))
+      b.onclick=()=>go('activity',g.id)
+      activity.append(b)
+    }
+    if(!rows.length)activity.append(node('p','muted','暂无可用的近期活动。'))
+    right.append(machines,activity)
+    home.replaceChildren(left,right)
+  }
   function detailRun(r,d) {
     const el = $('detail')
     el.append(node('div','kicker','工作详情'),node('h2','',r.title),
@@ -146,6 +253,8 @@
         pair('最近一次结束',m.lastFinishedAt?time(m.lastFinishedAt):'暂无'),
         pair('24h 调用记录',String(m.calls24h)),pair('其中失败',String(m.failed24h)),
         pair('采集时间',time(m.asOf)))
+      if(m?.buckets)el.append(node('small','','近 24 小时调用 · 每 4 小时一组'),trend(m,true),
+        node('small','','下方为时段开始时间，橙色表示该时段有失败。'))
       if(r.evidence)el.append(node('p','explain',r.evidence))
     }
     const b = node('button','jump',(r.source==='monitor'?d.name:nameOf(d))+'  →')
@@ -161,7 +270,7 @@
     if (project!=='' && !db.runs.some(r=>r.project===project)) project=''
     const stats = summary(db, filter(db,'', project)), hardware = tab==='devices'
     $('snap').disabled=!snapshot
-    for (const [id,on] of Object.entries({demo,snap:!demo,devices:hardware,projects:tab==='projects',activity:tab==='activity'})) $(id).setAttribute('aria-pressed',String(on))
+    for (const [id,on] of Object.entries({demo,snap:!demo,overview:tab==='overview',devices:hardware,projects:tab==='projects',activity:tab==='activity'})) $(id).setAttribute('aria-pressed',String(on))
     $('refresh').hidden=!live||demo
     $('timer').hidden=!live||demo
     $('notice').hidden=true
@@ -190,6 +299,10 @@
     scope.onchange=()=> {project=choices[Number(scope.value)];selected='';render()}
     const list=$('list'),detail=$('detail')
     list.replaceChildren();detail.replaceChildren()
+    $('home').hidden=tab!=='overview'
+    $('workspace').hidden=tab==='overview'
+    $('home').replaceChildren()
+    if(tab==='overview')return renderOverview(db)
     if(tab==='activity')return renderActivity(db)
     const entries = hardware ? db.devices : filter(db,'',project)
     if (!entries.length) {
@@ -212,8 +325,9 @@
     }
   }
   function switchMode(value) {
-    demo=value;tab=demo?'projects':firstTab(snapshot);project='';channel='';selected='';$('error').hidden=true;render()
+    demo=value;tab=demo?'overview':firstTab(snapshot);project='';channel='';selected='';$('error').hidden=true;$('journalError').hidden=true;render()
   }
+  $('overview').onclick=()=>{tab='overview';selected='';render()}
   $('devices').onclick=()=>{tab='devices';selected='';render()}
   $('activity').onclick=()=>{tab='activity';selected='';channel='';render()}
   $('channel').onchange=()=>{channel=$('channel').value;selected='';render()}
@@ -244,9 +358,36 @@
   if(live){
     window.addEventListener('hashchange',()=>{
       const target=location.hash.slice(1)
-      if(!demo && ['projects','devices','activity'].includes(target)) $(target).click()
+      if(!demo && ['projects','devices','activity','overview'].includes(target)) $(target).click()
     })
-    setInterval(checkAge,60000)
+    let syncing=false
+    async function sync(){
+      if(syncing || demo || document.hidden || $('refresh').disabled)return
+      const previous=snapshot
+      syncing=true
+      try {
+        const response=await fetch('/api/status',{headers:{'X-CrewUP':'status'},redirect:'error',signal:AbortSignal.timeout(4000)})
+        if(!response.ok)throw Error('status')
+        const next=validate(await response.json())
+        if(previous!==snapshot || demo || $('refresh').disabled)return
+        $('journalError').hidden=true
+        if(JSON.stringify(next)!==JSON.stringify(previous)){
+          snapshot=next
+          render()
+        }
+      }catch{
+        if(!demo)$('journalError').hidden=false
+      }finally{syncing=false}
+    }
+    setInterval(()=>{
+      if(demo || document.hidden)return
+      const wasHidden=$('age').hidden
+      checkAge()
+      if(wasHidden!==$('age').hidden && tab==='overview')render()
+      sync()
+    },5000)
+    document.addEventListener('visibilitychange',sync)
+    sync()
     let timer
     $('auto').onchange=()=>{
       clearInterval(timer)

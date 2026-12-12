@@ -6,6 +6,10 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ![Recent activity with synthetic sessions and an offline device](activity.png)
 
+## Current development build
+
+The new overview shows device checks, previous project inputs, six four-hour intervals and task receipts. Try `node scripts/crew.mjs brief` to read cached counts and recent tasks. `check research` looks for supported flags on one machine. Add `--project Weekly` before `--confirm` to group dispatches. Only the local journal receives the project label. Visible pages sync cached data and receipts every five seconds. This does not cause remote polling. See the [Codex skill](../.agents/skills/crewup/SKILL.md). The public download still contains v0.2.0.
+
 ## Try it
 
 Open the standalone demo in a browser or run these commands with Node.js 20 or later. No package installation or AI credentials are required. Tests also need Python 3 with sqlite3.

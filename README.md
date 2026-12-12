@@ -6,9 +6,13 @@ CrewUP 是一个本地优先的个人多机 AI 工作台。你可以从 Codex �
 
 [English](docs/README.en.md) · [快速开始](#快速开始) · [接入设备](#接入设备) · [Codex 派单](docs/dispatch.md) · [观察项目](docs/projects.md) · [可选 AI 网关](docs/gateways.md) · [参考与取舍](docs/references.md) · [产品路线](docs/product.md) · [MIT](LICENSE)
 
-![CrewUP 最近活动，演示数据按设备和入口分组](docs/activity.png)
+![CrewUP 总览，使用虚构的项目、设备和任务](docs/overview.png)
 
-## v0.2.0 可以做什么
+## 当前开发版 · v0.3.0-dev.1
+
+公开稳定版仍是 [v0.2.0](https://github.com/smile-xuc/CrewUP/releases/tag/v0.2.0)。总览、分时图、简报和带项目的回执需要使用当前源码。
+
+- **工作总览**。一屏看设备、近期活动、定时项目与回执。点击某个来源，查看 24 小时内每 4 小时的调用和失败情况。仅启用分时统计的数据源提供图表。
 
 - **看最近活动**。按设备和入口汇总近 24 小时有更新的会话。筛选 Telegram、定时任务或终端，查看每组最近一条记录的时间和状态。
 - **看设备**。检查已授权的 macOS、Windows 和 Linux 设备。连接结果、助手进程、端口和命令可用性分别显示。设备失联时标明过期并从合计中排除。
@@ -21,7 +25,7 @@ CrewUP 是一个本地优先的个人多机 AI 工作台。你可以从 Codex �
 
 CrewUP 面向已经有多台电脑、独立助手和聊天入口的个人。第一次接入可以只让一台设备返回汇总数字，无需迁移会话或交出 Bot 凭据。下表比较设计重点，不能当作完整功能清单。
 
-| 项目 | 我们参考的设计 | CrewUP v0.2 的选择 |
+| 项目 | 我们参考的设计 | CrewUP 的选择 |
 | --- | --- | --- |
 | [Paperclip](https://docs.paperclip.ing/reference/adapters/overview/) | 用适配器连接不同执行环境，解释运行结果 | 复用设备已有 CLI，观察与单次派单分别授权 |
 | [HAPI](https://github.com/tiann/hapi/blob/main/docs/guide/how-it-works.md) | 用 Hub 和 Runner 支持多端接续会话 | 单机对话继续由原端控制，工作台只显示来源和时间 |
@@ -81,15 +85,16 @@ npm start
 
 ## 从 Codex 分发任务
 
-让 Codex 在可信的管理机副本中先读取快照，按需刷新，再预览目标。
+项目内置 [CrewUP 技能](.agents/skills/crewup/SKILL.md)。让 Codex 先从可信的管理机副本中查看简报，需要新数据时再刷新。可独立检查目标机的命令参数，随后预览带项目名的派单。
 
 ```sh
-node scripts/crew.mjs status
+node scripts/crew.mjs brief
 node scripts/crew.mjs refresh
-node scripts/crew.mjs plan research
+node scripts/crew.mjs check research
+node scripts/crew.mjs plan research --project 周报
 ```
 
-以上命令不调用模型。派单默认关闭。确需执行时，在对应设备上配置 `"dispatch": true`，并在单次调用中明确确认。任务通过标准输入送达目标机，助手仍使用原有工具和权限。刷新「项目」查看回执。派单可能产生模型费用，超时请先核对原机。
+以上命令不调用模型。派单默认关闭。确需执行时，在对应设备上配置 `"dispatch": true`，并在单次调用中明确确认。任务通过标准输入送达目标机，助手仍使用原有工具和权限。网页可见时每 5 秒同步本机缓存和回执，无需额外 SSH 检查。派单可能产生模型费用，超时请先核对原机。
 
 [调用 Hermes 与 OpenClaw 的完整示例](docs/dispatch.md) · [接入已有项目](docs/projects.md) · [采集与派单边界](SECURITY.md)
 

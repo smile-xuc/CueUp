@@ -163,7 +163,12 @@
         "lastInputAt": "2026-12-12T01:28:00Z",
         "lastFinishedAt": "2026-12-12T01:20:00Z",
         "calls24h": 24,
-        "failed24h": 0
+        "failed24h": 0,
+        "buckets": [
+          {"calls": 3, "failed": 0}, {"calls": 2, "failed": 0},
+          {"calls": 6, "failed": 0}, {"calls": 4, "failed": 0},
+          {"calls": 4, "failed": 0}, {"calls": 5, "failed": 0}
+        ]
       }
     },
     {
@@ -182,7 +187,12 @@
         "lastInputAt": "2026-12-12T01:23:00Z",
         "lastFinishedAt": "2026-12-12T01:24:00Z",
         "calls24h": 12,
-        "failed24h": 1
+        "failed24h": 1,
+        "buckets": [
+          {"calls": 1, "failed": 0}, {"calls": 3, "failed": 0},
+          {"calls": 2, "failed": 0}, {"calls": 1, "failed": 0},
+          {"calls": 3, "failed": 1}, {"calls": 2, "failed": 0}
+        ]
       }
     }
   ]
