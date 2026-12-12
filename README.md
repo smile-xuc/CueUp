@@ -10,7 +10,7 @@ CueUp 是一个本地优先的个人多机 AI 工作台。你可以从 Codex 把
 
 ![CueUp 总览，使用虚构的项目、设备和任务](docs/overview.png)
 
-## 当前开发版 · v0.3.0-dev.3
+## 当前开发版 · v0.3.0-dev.4
 
 本机服务、设备采集、回执、派单 CLI 和离线报告生成器已迁移到 Rust。网页资源嵌入可执行文件，浏览器继续运行原来的 JavaScript。工作机沿用现有的 SSH 和只读探针，无需安装 Rust。
 
@@ -43,7 +43,7 @@ CueUp 面向已经有多台电脑、独立助手和聊天入口的个人。第�
 
 ## 快速开始
 
-管理机支持 macOS 和 Linux。请在只有自己能修改的可信目录里，用 Rust 1.88 或更新版本和 Cargo 构建。首次构建会按 `Cargo.lock` 下载依赖。运行编译好的服务和 CLI 无需 Node.js 或 Cargo。
+管理机支持 macOS 和 Linux。请在只有自己能修改的可信目录里，用 Rust 1.88 或更新版本和 Cargo 构建。首次构建会按 `Cargo.lock` 下载依赖。运行编译好的服务和 CLI 无需 Node.js 或 Cargo。本机 Codex 计划和 macOS 定时服务由 Rust 读取，管理机无需 Python。
 
 ```sh
 git clone https://github.com/smile-xuc/CueUp.git
@@ -83,7 +83,7 @@ cargo build --release --locked
 
 ### 查看定时任务
 
-在需要观察的 local、hermes 或 openclaw 条目加入 `"schedules":true`，重启后打开[定时任务页](http://127.0.0.1:4178/#schedules)。macOS 额外的个人定时服务单独通过 `launchAgents` 指定。查看[支持范围、Python 版本与示例配置](docs/schedules.md)。任务名称会显示在私人页面中。采集只读，默认关闭。
+在需要观察的 local、hermes 或 openclaw 条目加入 `"schedules":true`，重启后打开[定时任务页](http://127.0.0.1:4178/#schedules)。macOS 额外的个人定时服务单独通过 `launchAgents` 指定。查看[支持范围、工作机依赖与示例配置](docs/schedules.md)。任务名称会显示在私人页面中。采集只读，默认关闭。
 
 ### 选择活动范围
 

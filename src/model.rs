@@ -235,7 +235,34 @@ impl Activity {
         Ok(())
     }
 }
+impl Job {
+    pub fn unknown(title: &str) -> Self {
+        Self {
+            title: title.into(),
+            mode: "unknown".into(),
+            rate: "custom".into(),
+            result: "unknown".into(),
+            last_at: None,
+            next_at: None,
+        }
+    }
+}
+
 impl Group {
+    pub fn observed(source: &str, jobs: Option<Vec<Job>>) -> Self {
+        let mut group = Self {
+            source: source.into(),
+            as_of: iso(now()),
+            stale: jobs.is_none(),
+            jobs,
+        };
+        if group.validate().is_err() {
+            group.jobs = None;
+            group.stale = true;
+        }
+        group
+    }
+
     pub fn validate(&self) -> Result<()> {
         static RATE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^(once|custom|every [1-9][0-9]{0,8}|cron [0-9*/?, -]{9,64})$").unwrap()

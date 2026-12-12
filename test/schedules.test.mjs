@@ -89,9 +89,9 @@ test('真实报告不加载合成数据，旧名称只在显示层和回执读�
   assert.equal(old.runs[0].project,'CrewUp')
 })
 
-test('Python 在来源机器过滤正文和标识，保留中文，避免错误输出，按本地时钟估算简单规则',()=>{
+test('Python 在来源机器过滤正文和标识，保留中文，避免错误输出',()=>{
   const result=execFileSync('python3',['-I','-B','-c',String.raw`
-import importlib.util, sys, json, datetime, hashlib, plistlib
+import importlib.util, sys, json, hashlib, plistlib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -116,15 +116,10 @@ with patch.object(Path,'glob',return_value=[Path('example.plist')]),patch.object
     assert probe.launchd()=={}
     probe.ALLOWED=[hashlib.sha256(b'org.example').hexdigest()]
     agent=list(probe.launchd().values())
-now=datetime.datetime(2026,1,5,11).timestamp()
-rate,next_at=probe.calendar_rule('FREQ=WEEKLY;BYDAY=MO;BYHOUR=10;BYMINUTE=0',now)
-assert datetime.datetime.fromtimestamp(next_at/1000)==datetime.datetime(2026,1,12,10)
-assert probe.calendar_rule('FREQ=MONTHLY;BYHOUR=9',now)==('custom',None)
-assert probe.calendar_rule('FREQ=DAILY;BYHOUR=9;BYMINUTE=5',now)[0]=='cron 5 9 * * *'
-print(json.dumps([windows,mac,agent,rate]))
+print(json.dumps([windows,mac,agent]))
 `,probe],{encoding:'utf8'})
   assert.doesNotMatch(result,/sensitive|prompt|example|ProgramArguments/)
-  const [windows,mac,agent,rate]=JSON.parse(result)
+  const [windows,mac,agent]=JSON.parse(result)
   assert.equal(windows[0].title,'每周例会')
   assert.equal(windows[0].result,'ok')
   assert.equal(windows[1].title,'名称已隐藏')
@@ -132,5 +127,4 @@ print(json.dumps([windows,mac,agent,rate]))
   assert.equal(mac[0].mode,'complete')
   assert.equal(mac[0].nextAt,null)
   assert.equal(agent[0].rate,'every 90')
-  assert.equal(rate,'cron 0 10 * * 1')
 })

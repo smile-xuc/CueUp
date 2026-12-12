@@ -44,7 +44,7 @@ Use only trusted SSH aliases. Remove entries you do not use. The optional profil
 
 ## Scheduled jobs
 
-Opt in with `"schedules":true` on individual entries. The [schedule view](schedules.md) shows job names, cadence, last result and next run. It supports local Codex automation files (Python 3.11+), Hermes jobs on macOS and the OpenClaw cron list on Windows (Python 3.9+). Use `python3` on macOS and Linux and `python` on Windows. You can also select specific macOS user services via `"launchAgents":{"org.example.index":"Index"}`. Codex times are estimates for simple daily and weekly rules. Unavailable or stale sources are excluded from current totals. Keep job names private. No job is executed or edited by this view.
+Opt in with `"schedules":true` on individual entries. The [schedule view](schedules.md) shows job names, cadence, last result and next run. Rust reads local Codex automations and selected macOS launch agents directly. The management machine needs no Python runtime. Remote schedule probes require Python 3.9+ on the workers, with `python3` for Hermes on macOS and `python` for OpenClaw on Windows. You can also select specific macOS user services via `"launchAgents":{"org.example.index":"Index"}`. Codex times are estimates for simple daily and weekly rules. Unavailable or stale sources are excluded from current totals. Keep job names private. No job is executed or edited by this view.
 
 ## Recent activity
 

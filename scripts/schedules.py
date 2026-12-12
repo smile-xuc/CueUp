@@ -2,13 +2,11 @@
 import datetime as dt
 import hashlib
 import json
-import os
 from pathlib import Path
 import plistlib
 import re
 import subprocess
 import sys
-import time
 
 HOME = Path.home()
 UTC = dt.timezone.utc
@@ -91,47 +89,6 @@ def openclaw():
     return out
 
 
-def calendar_rule(rule, now):
-    # Estimate simple daily and weekly clock rules only. No guesses for complex recurrence.
-    try:
-        parts = dict(x.split('=', 1) for x in rule.removeprefix('RRULE:').split(';'))
-        if set(parts) - {'FREQ','BYHOUR','BYMINUTE','BYSECOND','BYDAY','INTERVAL'}:
-            return 'custom', None
-        if parts.get('INTERVAL', '1') != '1' or parts.get('BYSECOND','0') != '0':
-            return 'custom', None
-        hour, minute = int(parts['BYHOUR']), int(parts.get('BYMINUTE', '0'))
-        days = ['SU','MO','TU','WE','TH','FR','SA']
-        if parts['FREQ'] == 'DAILY' and 'BYDAY' not in parts:
-            weekdays = []
-        elif parts['FREQ'] == 'WEEKLY':
-            weekdays = [days.index(key) for key in parts['BYDAY'].split(',')]
-        else:
-            return 'custom', None
-        when = dt.datetime.fromtimestamp(now).replace(hour=hour, minute=minute, second=0, microsecond=0)
-        for offset in range(8):
-            at = when + dt.timedelta(days=offset)
-            if at.timestamp() > now and (not weekdays or (at.weekday()+1) % 7 in weekdays):
-                marker = ','.join(map(str, weekdays)) or '*'
-                return 'cron %s %s * * %s' % (minute, hour, marker), at.timestamp() * 1000
-    except (KeyError, ValueError, TypeError):
-        pass
-    return 'custom', None
-
-
-def codex():
-    import tomllib
-    folder = Path(os.environ.get('CODEX_HOME') or HOME/'.codex') / 'automations'
-    out = []
-    if not folder.is_dir():
-        raise FileNotFoundError
-    for path in sorted(folder.glob('*/automation.toml')):
-        row = tomllib.loads(path.read_text(encoding='utf8'))
-        rate, upcoming = calendar_rule(row.get('rrule',''), time.time())
-        mode = {'ACTIVE':'enabled','PAUSED':'paused','FINISHED':'complete'}.get(row.get('status'),'unknown')
-        out.append(item(row.get('name'), mode, rate, upcoming=upcoming))
-    return out
-
-
 def launchd():
     raw = subprocess.run(['/bin/launchctl','list'], stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, check=True, timeout=3)
@@ -167,7 +124,7 @@ def main():
     output = {}
     for source in sys.argv[1:]:
         try:
-            output[source] = {'codex':codex,'hermes':hermes,'openclaw':openclaw,'launchd':launchd}[source]()
+            output[source] = {'hermes':hermes,'openclaw':openclaw,'launchd':launchd}[source]()
         except Exception:
             output[source] = None
     print(json.dumps(output, ensure_ascii=True, separators=(',',':')))

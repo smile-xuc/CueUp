@@ -4,6 +4,7 @@ mod config;
 mod dispatch;
 mod http;
 mod journal;
+mod local;
 mod model;
 mod process;
 pub mod projects;

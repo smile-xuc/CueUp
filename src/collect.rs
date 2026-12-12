@@ -1,7 +1,7 @@
 use crate::{
     config::{Profile, Target},
     model::*,
-    process::{run, ssh},
+    process::ssh,
     projects::{self, Project},
 };
 use anyhow::{Result, ensure};
@@ -9,7 +9,6 @@ use futures_util::future::join_all;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{env, os::unix::fs::PermissionsExt};
-use tokio::process::Command;
 
 const HERMES: &str = r#"if launchctl list | awk '$3 == "ai.hermes.gateway" && $1 ~ /^[0-9]+$/ {ok=1} END {exit !ok}'; then echo crew:process; else echo crew:unknown; fi
 if test -f "$HOME/.hermes/state.db"; then sqlite3 -readonly "$HOME/.hermes/state.db" "SELECT count(*) FROM sessions WHERE started_at BETWEEN unixepoch()-86400 AND unixepoch();" 2>/dev/null || true; fi"#;
@@ -151,9 +150,9 @@ fn digest(s: &str) -> String {
     }
     hex
 }
-fn read_group(row: &Target, source: &str, value: &Value) -> Result<Vec<Job>> {
+fn read_group(row: &Target, source: &str, value: Value) -> Result<Vec<Job>> {
     if source != "launchd" {
-        return Ok(serde_json::from_value(value.clone())?);
+        return Ok(serde_json::from_value(value)?);
     }
     ensure!(value.is_object());
     let mut result = vec![];
@@ -161,14 +160,7 @@ fn read_group(row: &Target, source: &str, value: &Value) -> Result<Vec<Job>> {
         let mut job: Job = if let Some(data) = value.get(digest(label)) {
             serde_json::from_value(data.clone())?
         } else {
-            Job {
-                title: String::new(),
-                mode: "unknown".into(),
-                rate: "custom".into(),
-                result: "unknown".into(),
-                last_at: None,
-                next_at: None,
-            }
+            Job::unknown(title)
         };
         job.title = title.clone();
         result.push(job)
@@ -176,13 +168,15 @@ fn read_group(row: &Target, source: &str, value: &Value) -> Result<Vec<Job>> {
     Ok(result)
 }
 async fn schedules(row: &Target) -> Vec<Group> {
+    if row.profile == Profile::Local {
+        return crate::local::schedules(row).await;
+    }
     let mut sources = vec![];
     if row.schedules == Some(true) {
         sources.push(match row.profile {
-            Profile::Local => "codex",
             Profile::Hermes => "hermes",
             Profile::OpenClaw => "openclaw",
-            Profile::Linux => unreachable!(),
+            Profile::Linux | Profile::Local => unreachable!(),
         });
     }
     if row.launch_agents.is_some() {
@@ -198,39 +192,24 @@ async fn schedules(row: &Target) -> Vec<Group> {
         .collect();
     let code = include_str!("../scripts/schedules.py")
         .replace("ALLOWED = []", &format!("ALLOWED = {hashes:?}"));
-    let response = if row.profile == Profile::Local {
-        let mut cmd = Command::new("python3");
-        cmd.args(["-I", "-B", "-"]).args(&sources);
-        run(cmd, code.as_bytes(), 22, 262144).await
+    let python = if row.profile == Profile::OpenClaw {
+        "python"
     } else {
-        let python = if row.profile == Profile::OpenClaw {
-            "python"
-        } else {
-            "python3"
-        };
-        let command = format!("{python} -I -B - {}", sources.join(" "));
-        ssh(row, &command, code.as_bytes(), 22, 262144).await
+        "python3"
     };
-    let data: Value = response
+    let command = format!("{python} -I -B - {}", sources.join(" "));
+    let mut data: Value = ssh(row, &command, code.as_bytes(), 22, 262144)
+        .await
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let at = iso(now());
     sources
         .into_iter()
         .map(|source| {
-            let jobs = read_group(row, source, &data[source]).ok();
-            let mut group = Group {
-                source: source.into(),
-                as_of: at.clone(),
-                stale: jobs.is_none(),
-                jobs,
-            };
-            if group.validate().is_err() {
-                group.jobs = None;
-                group.stale = true;
-            }
-            group
+            let jobs = data
+                .get_mut(source)
+                .and_then(|v| read_group(row, source, v.take()).ok());
+            Group::observed(source, jobs)
         })
         .collect()
 }
