@@ -1,0 +1,15 @@
+.DS_Store
+.env*
+*.log
+*.db*
+*.sqlite*
+*.local.*
+node_modules/
+.local/
+dist/
+reports/
+coverage/
+
+/devices.json
+/snapshot.json
+/overview*.html

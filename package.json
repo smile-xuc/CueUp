@@ -1,0 +1,14 @@
+{
+  "name": "crewup",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "CrewUP — a local-first workspace for your computers, assistants and projects",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "report": "node scripts/report.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

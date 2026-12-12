@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src __CONNECT__; style-src 'unsafe-inline'; script-src 'sha256-__DIGEST__'; base-uri 'none'; form-action 'none'">
+<title>CrewUP · 个人多机工作台</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<header>
+  <div class="head wrap">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Crew<b>UP</b></span><span class="tagline">一个人，也有一支团队。</span></div>
+    <div class="control">
+      <div class="switch" aria-label="数据来源"><button id="snap">本地快照</button><button id="demo">演示数据</button></div>
+      <button class="import" id="pick">导入快照</button><input hidden id="file" type="file" accept=".json,application/json">
+      <button class="import" id="refresh" hidden>刷新设备</button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div id="error" role="alert" hidden></div>
+  <div class="intro"><div><div class="eyebrow" id="mode"></div><h1 id="heading"></h1><p id="caption"></p></div><div class="count" id="count"></div></div>
+  <div class="bar"><nav><button id="devices">设备</button><button id="projects">项目</button></nav><select id="scope" aria-label="筛选项目" hidden></select></div>
+  <div class="columns">
+    <section id="list" aria-label="记录"></section>
+    <aside aria-live="polite" id="detail"></aside>
+  </div>
+</main>
+<footer class="wrap"><span>CrewUP · 本地只读 · 0.1 预览版</span><span id="date" aria-live="polite"></span></footer>
+<script id="data" type="application/json">__SEED__</script>
+<script>__CODE__</script>
+</body>
+</html>
