@@ -2,11 +2,58 @@
   'use strict'
   const state = Object.freeze({ running: '执行中', waiting: '待处理', review: '待验收', accepted: '已验收', unknown: '待核实',
     current: '已更新', delayed: '有延迟', errors: '有失败', stale: '已过期' })
-  const source = Object.freeze({ desk: '工作台', telegram: 'Telegram', local: '本机', app: '手机 App', monitor: '定时项目' })
+  const source = Object.freeze({ desk: '工作台', telegram: 'Telegram', local: '本机', app: '手机 App', monitor: '项目监测' })
   const check = Object.freeze({ process: '进程存在', listener: '端口监听', cli: '命令可用', unknown: '未核实' })
   const channels = Object.freeze({telegram:'Telegram', cron:'定时任务', terminal:'终端', api:'API', other:'其他入口'})
   const signals = Object.freeze({closed:'会话已结束',running:'报告运行中',done:'报告已完成',failed:'报告失败',aborted:'报告中断',unknown:'进度未知'})
   const stamp=s=>typeof s==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(s) && Number.isFinite(Date.parse(s))
+  const brand=value=>typeof value==='string'?value.replace(/\bcrewup\b/gi,'CueUp').replaceAll('一个人，也有一支团队。','一声令下，整个团队协同。'):value
+  // Normalize display labels in older snapshots without rewriting stored identifiers or journal entries.
+  function display(data){
+    validate(data)
+    return {...data,devices:data.devices.map(d=>({...d,name:brand(d.name),runtime:brand(d.runtime),
+      ...(d.schedules && {schedules:d.schedules.map(g=>({...g,jobs:g.jobs?.map(j=>({...j,title:brand(j.title)}))??null}))})})),
+      runs:data.runs.map(r=>({...r,project:brand(r.project),title:brand(r.title),evidence:brand(r.evidence)}))}
+  }
+  const scheduleNames=Object.freeze({codex:'Codex',hermes:'Hermes',openclaw:'OpenClaw',launchd:'macOS 定时服务'})
+  function safeTitle(s){
+    return typeof s==='string' && !!s.trim() && s.length<=96 &&
+      !/[<>@\\\u0000-\u001f\u202a-\u202e\u2066-\u2069]|:\/\/|sk-|gh[pousr]_|github_pat_|api[_ -]?key|bearer |password|token|\/Users\/|\/home\/|[A-Za-z0-9_-]{32}|\d{8}|(?:\d+\.){3}\d+/i.test(s)
+  }
+  function validateSchedules(groups){
+    expect(Array.isArray(groups) && groups.length<=4,'定时来源无效')
+    const seen=new Set()
+    for(const g of groups){
+      fields(g,['source','asOf','stale','jobs'])
+      expect(typeof g.source==='string' && Object.hasOwn(scheduleNames,g.source) && !seen.has(g.source) &&
+        stamp(g.asOf) && typeof g.stale==='boolean','定时来源重复或无效')
+      seen.add(g.source)
+      if(g.jobs===null && g.stale)continue
+      expect(Array.isArray(g.jobs) && g.jobs.length<=300,'任务列表无效')
+      for(const job of g.jobs){
+        fields(job,['title','mode','rate','result','lastAt','nextAt'])
+        expect(safeTitle(job.title) && ['enabled','paused','complete','unknown'].includes(job.mode) &&
+          ['ok','error','unknown','running','skipped'].includes(job.result) &&
+          typeof job.rate==='string' && /^(once|custom|every [1-9]\d{0,8}|cron [0-9*\/?, -]{9,64})$/.test(job.rate) &&
+          (job.lastAt===null || stamp(job.lastAt)) && (job.nextAt===null || (stamp(job.nextAt) && job.mode==='enabled')),'定时记录无效')
+      }
+    }
+  }
+  function scheduleRows(db,now=Date.now()){
+    return db.devices.flatMap(d=>(d.schedules??[]).flatMap(g=>(g.jobs??[]).map(job=>({
+      ...job,device:d.id,deviceName:d.name,source:g.source,asOf:g.asOf,
+      stale:g.stale || now-Date.parse(g.asOf)>300000
+    }))))
+  }
+  function scheduleSummary(db,now=Date.now()){
+    const groups=db.devices.flatMap(d=>d.schedules??[])
+    const rows=scheduleRows(db,now).filter(r=>!r.stale)
+    const active=rows.filter(r=>r.mode==='enabled')
+    return {sources:groups.length,missing:groups.filter(g=>g.stale || now-Date.parse(g.asOf)>300000).length,
+      total:rows.length,enabled:active.length,errors:active.filter(r=>r.result==='error').length,
+      paused:rows.filter(r=>r.mode==='paused').length,complete:rows.filter(r=>r.mode==='complete').length,
+      running:active.filter(r=>r.result==='running').length}
+  }
   function monitorState(m){
     if (m===null) return 'unknown'
     fields(m,['asOf','fresh','total','windowMinutes','lastInputAt','lastFinishedAt','calls24h','failed24h','buckets'])
@@ -73,7 +120,8 @@
       Array.isArray(data.runs) && data.runs.length <= 500, '设备或运行记录数量不合法')
     const devices = new Set(), runs = new Set()
     for (const d of data.devices) {
-      fields(d, ['id','name','os','runtime','link','check','sessions24h','activity'])
+      fields(d, ['id','name','os','runtime','link','check','sessions24h','activity','schedules'])
+      if(d.schedules!==undefined)validateSchedules(d.schedules)
       if(d.activity!=null)validateActivity(d.activity)
       id(d.id, devices)
       for (const v of [d.name,d.os,d.runtime]) label(v, 36)
@@ -132,7 +180,7 @@
     const tasks=db.runs.filter(r=>r.source!=='monitor')
     const observed=db.devices.filter(d=>d.activity!==undefined)
     return {
-      capturedAt:db.capturedAt,expired,
+      capturedAt:db.capturedAt,expired,schedules:scheduleSummary(db,now),
       reached:expired?null:summary(db).reached,
       sessions:expired || !observed.some(d=>d.activity && !d.activity.stale) ? null :
         current.reduce((n,g)=>n+g.count,0),
@@ -148,7 +196,8 @@
       tasks:tasks.slice(0,5).map(({id,device,project,state})=>({id:id.slice(0,10),device,project,state}))
     }
   }
-  const api = { state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview }
+  const api = { state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview,
+    brand,display,safeTitle,validateSchedules,scheduleRows,scheduleSummary,scheduleNames }
   if (typeof module !== 'undefined') module.exports = api
   else root.Desk = api
 })(globalThis)

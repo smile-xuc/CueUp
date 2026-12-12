@@ -11,7 +11,7 @@ const host='127.0.0.1'
 export async function createDesk(scan, decorate=async db=>db) {
   let current=await scan()
   let page=await report(current,{live:true})
-  const status=async db=>JSON.stringify(Desk.validate(await decorate(db)))
+  const status=async db=>JSON.stringify(Desk.display(await decorate(db)))
   let pending
   async function refresh(){
     const next=reconcile(current,await scan())

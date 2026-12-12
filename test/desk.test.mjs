@@ -25,7 +25,10 @@ test('没有运行记录时不自动产生模拟任务',async()=>{
   const page=await report(db)
   const seed=JSON.parse(page.split('id="data" type="application/json">')[1].split('</script>')[0])
   assert.deepEqual(seed.snapshot.runs,[])
-  assert.equal(seed.sample.runs.length,7)
+  assert.equal(seed.example,false)
+  assert.ok(!('sample' in seed))
+  assert.doesNotMatch(page,/新版本验收|id="demo"/)
+  await assert.rejects(report(null,{live:true}))
 })
 test('不接收重复设备、重复运行或孤立运行',()=>{
   for(const change of [x=>x.devices.push(x.devices[0]),x=>x.runs.push(x.runs[0]),x=>x.runs[0].device='elsewhere']){
@@ -47,6 +50,7 @@ test('离线演示默认无真实数据，脚本与内容安全策略匹配',asy
   const code=html.split('<script>')[1].split('</script>')[0]
   const digest=createHash('sha256').update(code).digest('base64')
   assert.ok(html.includes("script-src 'sha256-"+digest+"'"))
-  assert.ok(html.includes('"snapshot":null'))
+  assert.ok(html.includes('"example":true'))
+  assert.doesNotMatch(html,/id="demo"|id="snap"/)
   assert.doesNotMatch(html,/<script[^>]+src=|<link[^>]+href=/i)
 })

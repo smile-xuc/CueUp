@@ -50,7 +50,7 @@ export function receipts(snapshot, text, now=Date.now()) {
     const evidence={review:'收到助手回复，结果请在派单端核对。',waiting:'等待回复，尚未确认执行状态。',unknown:'结果未明，请先在原机核对，避免重复派发。'}[state]
     const elapsed=prior?' · '+Math.round((at-prior.at)/1000)+' 秒':''
     runs.set(id,{at,device,finished:phase!=='start',row:{id:'cli-'+id,title:d.runtime+' · '+time+' · '+id.slice(0,6),
-      project:prior?.row.project ?? project ?? null,device,source:'desk',state,evidence:evidence+elapsed}})
+      project:Desk.brand(prior?.row.project ?? project ?? null),device,source:'desk',state,evidence:evidence+elapsed}})
   }
   const recent=Array.from(runs.values()).sort((a,b)=>b.at-a.at).slice(0,50).map(item=>item.row)
   return Desk.validate({...snapshot,runs:[...snapshot.runs,...recent]})

@@ -90,10 +90,15 @@ export function parseActivity(lines, profile, at) {
 // Replace complete snapshots. Keep only the last successful observation on failure.
 export function reconcile(previous, next) {
   const devices=next.devices.map(d=>{
-    if (d.activity!==null) return d
     const before=previous.devices.find(old=>old.id===d.id && old.runtime===d.runtime)
-    if (!before?.activity) return d
-    return {...d,activity:{...before.activity,stale:true}}
+    const device={...d}
+    if(d.activity===null && before?.activity)device.activity={...before.activity,stale:true}
+    if(d.schedules)device.schedules=d.schedules.map(group=>{
+      if(group.jobs!==null)return group
+      const old=before?.schedules?.find(s=>s.source===group.source)
+      return old?.jobs ? {...old,stale:true} : group
+    })
+    return device
   })
   const runs=next.runs.map(r=>{
     if (r.source!=='monitor' || r.metrics!==null) return r

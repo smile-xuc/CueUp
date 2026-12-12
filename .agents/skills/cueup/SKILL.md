@@ -1,6 +1,6 @@
 ---
 name: cueup
-description: 查看 CueUp 多机状态、助手活动、定时项目和待核对回执。用户要求通过 CueUp 交给另一台电脑的 Hermes 或 OpenClaw 时，用受信任的管理机 CLI 预览并按授权单次派单。
+description: 查看 CueUp 多机状态、助手活动、定时任务、项目指标和待核对回执。用户要求通过 CueUp 交给另一台电脑的 Hermes 或 OpenClaw 时，用受信任的管理机 CLI 预览并按授权单次派单。
 ---
 
 # 用 CueUp 协调多台电脑
@@ -9,7 +9,7 @@ description: 查看 CueUp 多机状态、助手活动、定时项目和待核对
 
 ## 查询
 
-先运行 `cueup brief`。报告检查时间、缺失的来源和需关注的工作。用户要最新状态或 `expired` 为真时，执行一次 `cueup refresh`。需要完整回执、入口和分时数据时用 `cueup status`。只有刷新会触发整组 SSH 采集。用 [项目指标](../../../docs/projects.md) 区分输入更新、调用结束和失败次数。定时项目属于只读观测，不能从读数推断是否应实施业务操作。
+先运行 `cueup brief`。报告检查时间、缺失的来源和需关注的工作。用户要最新状态或 `expired` 为真时，执行一次 `cueup refresh`。需要完整回执、入口和分时数据时用 `cueup status`。只有刷新会触发整组 SSH 采集。用 [项目指标](../../../docs/projects.md) 区分输入更新、调用结束和失败次数。[定时任务](../../../docs/schedules.md)按设备与来源列出，只有未过期的记录计入简报。Codex 下次时间为估算值。计划、项目监测和活动会话分别计数，不能从读数推断是否应执行任务。
 
 ## 分发
 

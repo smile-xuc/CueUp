@@ -1,17 +1,17 @@
 ;(() => {
   'use strict'
   const $ = id => document.getElementById(id)
-  const { validate, summary, filter, state, source, check, channels, signals, activityRows } = window.Desk
+  const { display, scheduleNames, scheduleRows, scheduleSummary, summary, filter, state, source, check, channels, signals, activityRows } = window.Desk
   const data = JSON.parse($('data').textContent)
   const live = data.live === true && location.protocol === 'http:'
   $('pick').hidden = live
-  $('snap').textContent = live ? '我的设备' : '本地快照'
-  let snapshot = data.snapshot && validate(data.snapshot)
-  const firstTab = db => live || db?.runs.some(r=>r.source==='monitor') ? 'overview' :
-    db?.devices.some(d=>d.activity!==undefined) ? 'activity' : 'devices'
-  let demo = !snapshot, tab = demo ? 'overview' : firstTab(snapshot), selected = '', project = '', channel = ''
-  if (live && ['#projects','#devices','#activity','#overview'].includes(location.hash)) tab=location.hash.slice(1)
-  const sample = validate(data.sample)
+  let snapshot = display(data.snapshot)
+  const views = ['overview','schedules','devices','projects','activity']
+  const firstTab = db => live || db.runs.some(r=>r.source==='monitor') || db.devices.some(d=>d.schedules) ? 'overview' :
+    db.devices.some(d=>d.activity!==undefined) ? 'activity' : 'devices'
+  let example=data.example, tab=firstTab(snapshot), selected='', project='', channel='', scheduler=''
+  if(views.includes(location.hash.slice(1)))tab=location.hash.slice(1)
+  const clock=db=>live ? Date.now() : Date.parse(db.capturedAt)
   const evidence = {
     process: '采集时看到了助手进程，未验证它是否正在执行任务。',
     listener: '采集时本机 Gateway 端口在监听。活动汇总单独检查。',
@@ -71,6 +71,12 @@
         b.onclick=()=>{tab='activity';channel='';selected=d.id+':'+g.channel;render()}
         el.append(b)
       }
+    }
+    if(d.schedules?.length){
+      const total=d.schedules.reduce((n,g)=>n+(g.jobs?.length??0),0)
+      const link=node('button','jump','查看定时任务 · '+total+' 条记录 →')
+      link.onclick=()=>showSchedules('',d.id)
+      el.append(link)
     }
     if (matches.length) {
       el.append(node('div','kicker','关联工作'))
@@ -154,15 +160,211 @@
     chart.setAttribute('aria-label',description.join('。'))
     return chart
   }
+  const pad=n=>String(n).padStart(2,'0')
+  const hm=at=>new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
+  function moment(at,now){
+    const day=x=>new Date(x).toDateString()
+    const next=new Date(now)
+    next.setDate(next.getDate()+1)
+    if(day(at)===day(now))return '今天 '+hm(at)
+    if(day(at)===day(next))return '明天 '+hm(at)
+    return time(at)
+  }
+  function cadence(rate){
+    if(rate==='once')return '单次任务'
+    if(rate==='custom')return '自定义计划'
+    const [kind,m,h,d,month,w,seconds]=rate.split(' ')
+    if(kind==='every'){
+      for(const [size,unit] of [[86400,'天'],[3600,'小时'],[60,'分钟'],[1,'秒']]){
+        if(m%size===0)return '每 '+m/size+' '+unit
+      }
+    }
+    if(!seconds && d==='*' && month==='*'){
+      if(/^\d+$/.test(h) && /^\d+$/.test(m) && (w==='*' || /^[0-7](,[0-7])*$/.test(w))){
+        const days=w==='*'?'每天':'每周'+w.split(',').map(n=>'日一二三四五六日'[n]).join('、')
+        return days+' '+pad(h)+':'+pad(m)
+      }
+      if(w==='*'){
+        if(h==='*' && /^\*\/\d+$/.test(m))return '每 '+m.slice(2)+' 分钟'
+        if(h==='*' && /^\d+(,\d+)*$/.test(m))return '每小时第 '+m.replaceAll(',','、')+' 分'
+        if(/^\*\/\d+$/.test(h) && /^\d+$/.test(m))return '每 '+h.slice(2)+' 小时 · 第 '+m+' 分'
+      }
+    }
+    return 'Cron · '+rate.slice(5)
+  }
+  const failed=j=>!j.stale && j.mode==='enabled' && j.result==='error'
+  const byNext=(a,b)=>(Date.parse(a.nextAt)||Infinity)-(Date.parse(b.nextAt)||Infinity)
+  const byLast=(a,b)=>(Date.parse(b.lastAt)||0)-(Date.parse(a.lastAt)||0)
+  function scheduleNotice(db,now){
+    const missing=db.devices.flatMap(d=>(d.schedules??[])
+      .filter(g=>g.stale || now-Date.parse(g.asOf)>300000)
+      .map(g=>d.name+' · '+scheduleNames[g.source]))
+    if(!missing.length)return
+    $('notice').hidden=false
+    $('notice').textContent=missing.join('、')+' 未更新。过期记录保留供核对，不计入当前统计。'
+  }
+  function renderAgenda(db,info,now,go,panel,left){
+    const stats=info.schedules, available=stats.sources>stats.missing
+    const metrics=$('metrics')
+    metrics.replaceChildren()
+    function metric(title,value,hint,action,warn=false){
+      const b=node('button',warn?'metric warn':'metric')
+      b.append(node('span','',title),node('strong','',value),node('small','',hint))
+      b.onclick=action
+      metrics.append(b)
+    }
+    metric('可达设备',info.expired?'—':info.reached+' / '+db.devices.length,'查看设备与助手',()=>go('devices'))
+    const cached=scheduleRows(db,now)
+    const coverage=available?(stats.sources-stats.missing)+' / '+stats.sources+' 个来源已更新':
+      cached.length?'查看上次的 '+cached.length+' 条记录':stats.sources?'暂未读到计划':'尚未接入定时任务'
+    metric('已启用计划',available?stats.enabled+' / '+stats.total:'—',coverage,()=>showSchedules(available?'enabled':''))
+    metric('上次失败',available?stats.errors:'—','仅统计已启用计划',()=>showSchedules(available?'error':''),stats.errors>0)
+    const pending=summary(db).pending
+    metric('待关注工作',pending,'项目监测与任务回执',()=>go('projects'),pending>0)
+    if(!stats.sources)return
+    scheduleNotice(db,now)
+    const fresh=cached.filter(j=>!j.stale && j.mode==='enabled')
+    const errors=fresh.filter(failed).sort(byLast)
+    const upcoming=fresh.filter(j=>Date.parse(j.nextAt)>=now).sort(byNext)
+    function entry(j,error){
+      const row=node('button',error?'summary-row issue':'summary-row')
+      const name=node('span','itemtitle')
+      name.append(node('strong','',j.title),node('small','',j.deviceName+' · '+scheduleNames[j.source]))
+      if(error){
+        row.append(name,node('span','col',j.lastAt?moment(j.lastAt,now):''),pill('上次失败','failed'))
+      }else{
+        const slot=node('span','slot',moment(j.nextAt,now))
+        if(j.source==='codex')slot.append(node('small','','预计'))
+        row.append(slot,name,node('span','cadence',cadence(j.rate)))
+      }
+      row.onclick=()=>showSchedules(error?'error':'',j.device,j.source,j.title)
+      return row
+    }
+    if(errors.length){
+      const issues=panel('定时任务异常','查看 '+errors.length+' 条','schedules')
+      issues.querySelector('.see').onclick=()=>showSchedules('error')
+      issues.append(...errors.slice(0,3).map(j=>entry(j,true)))
+      left.append(issues)
+    }
+    const agenda=panel('即将运行','全部计划','schedules')
+    agenda.append(...upcoming.slice(0,5).map(j=>entry(j,false)))
+    if(!upcoming.length)agenda.append(node('p','muted',available?'暂时没有可显示的下次运行时间。':'请刷新设备以获取最新计划。'))
+    left.append(agenda)
+  }
+  function filterChoices(db){
+    const devices=db.devices.filter(d=>d.schedules?.length)
+    const select=$('machine'), value=select.value
+    select.replaceChildren(new Option('全部设备',''),...devices.map(d=>{
+      const total=d.schedules.reduce((n,g)=>n+(g.jobs?.length??0),0)
+      return new Option(d.name+' · '+total,d.id)
+    }))
+    if(devices.some(d=>d.id===value))select.value=value
+  }
+  function renderOrigins(db,all){
+    const groups=db.devices.flatMap(d=>d.schedules??[])
+    const sources=[...new Set(groups.map(g=>g.source))]
+    if(!sources.includes(scheduler))scheduler=''
+    const origins=$('origins')
+    origins.replaceChildren()
+    origins.hidden=!sources.length
+    for(const key of ['',...sources]){
+      const eligible=groups.filter(g=>!key || g.source===key)
+      const known=eligible.some(g=>!g.stale && clock(db)-Date.parse(g.asOf)<=300000)
+      const total=known?all.filter(j=>!j.stale && (!key || j.source===key)).length:'—'
+      const b=node('button','origin',key?scheduleNames[key]:'全部来源')
+      b.append(node('span','',total))
+      b.setAttribute('aria-pressed',String(scheduler===key))
+      b.onclick=()=>{
+        scheduler=key
+        renderSchedules(db)
+        origins.querySelector('[aria-pressed=true]').focus({preventScroll:true})
+      }
+      origins.append(b)
+    }
+  }
+  function resetFilters(){
+    scheduler=''
+    for(const id of ['query','machine','condition'])$(id).value=''
+    $('order').value='next'
+  }
+  function showSchedules(condition='',device='',origin='',title=''){
+    resetFilters()
+    filterChoices(snapshot)
+    $('condition').value=condition
+    $('machine').value=device
+    scheduler=origin
+    $('query').value=title
+    tab='schedules'
+    render()
+  }
+  function jobStatus(j){
+    if(j.stale)return pill('已过期','stale')
+    if(j.mode==='paused')return pill('已暂停','quiet')
+    if(j.mode==='complete')return pill('已完成','quiet')
+    if(j.mode==='unknown')return pill('待核实','unknown')
+    if(j.result==='error')return pill('上次失败','failed')
+    if(j.result==='running')return pill('执行中','running')
+    if(j.result==='skipped')return pill('上次跳过','waiting')
+    return j.result==='ok'?pill('上次成功','current'):pill('已启用','local')
+  }
+  function renderSchedules(db){
+    const now=clock(db), stats=scheduleSummary(db,now), all=scheduleRows(db,now)
+    const available=stats.sources>stats.missing
+    const unknown=stats.total-stats.enabled-stats.paused-stats.complete
+    $('heading').textContent='定时任务'
+    $('caption').textContent=available?'已启用 '+stats.enabled+' · 上次失败 '+stats.errors+' · 已暂停 '+stats.paused+' · 已完成 '+stats.complete+
+      (unknown?' · 待核实 '+unknown:'')+'　/　'+(stats.sources-stats.missing)+' 个来源已更新':
+      stats.sources?(live?'当前没有最新记录，请刷新设备。':'快照没有最新记录。'):'在私人清单中为设备开启定时任务采集。'
+    $('count').replaceChildren(node('strong','',available?stats.total:'—'),node('span','','最新计划记录'))
+    filterChoices(db)
+    renderOrigins(db,all)
+    scheduleNotice(db,now)
+    const device=$('machine').value, source=scheduler, condition=$('condition').value
+    const query=$('query').value.trim().toLowerCase(), order=$('order').value
+    const rows=all.filter(j=>{
+      if((device && device!==j.device) || (source && source!==j.source) || !j.title.toLowerCase().includes(query))return false
+      if(!condition)return true
+      if(j.stale)return condition==='stale'
+      if(condition==='error' || condition==='running')return j.mode==='enabled' && j.result===condition
+      return j.mode===condition
+    })
+    rows.sort((a,b)=>Number(a.stale)-Number(b.stale) ||
+      (order==='error'?Number(failed(b))-Number(failed(a)):0) ||
+      (order==='last'?byLast(a,b):byNext(a,b)) || a.title.localeCompare(b.title,'zh-CN'))
+    $('matches').textContent='显示 '+rows.length+' / '+all.length+' 条'+(all.some(j=>j.stale)?'（含过期记录）':'')
+    $('clear').disabled=!(device || source || condition || query || order!=='next')
+    const remaining=db.devices.filter(d=>!d.schedules?.length).map(d=>d.name)
+    $('scheduleNote').textContent=(remaining.length?remaining.join('、')+' 未接入定时任务采集。':'')+
+      '频率按来源规则显示，执行时间换算为浏览器当地时间。Codex 的下次时间按规则预计。未提供的时间显示为「—」。'
+    const list=$('jobs')
+    list.replaceChildren()
+    if(!rows.length)list.append(node('p','empty',all.length?'没有符合筛选条件的任务。':'尚未收到定时任务。'))
+    for(const j of rows){
+      const row=node('div','job'+(failed(j)?' problem':''))
+      const name=node('span','itemtitle')
+      name.append(node('strong','',j.title),node('small','',cadence(j.rate)))
+      const host=node('button','itemtitle host')
+      host.append(node('span','',j.deviceName),node('small','',scheduleNames[j.source]))
+      host.onclick=()=>{tab='devices';selected=j.device;render()}
+      const last=node('span','last',j.lastAt?moment(j.lastAt,now):'—')
+      const next=node('span','next',j.nextAt?(j.source==='codex'?'预计 ':'')+moment(j.nextAt,now):'—')
+      if(j.stale)name.append(node('small','','采集于 '+time(j.asOf)))
+      else if(j.nextAt && Date.parse(j.nextAt)<now)next.append(node('small','','时间已过，待刷新'))
+      row.append(name,host,last,next,jobStatus(j))
+      list.append(row)
+    }
+  }
+  $('query').oninput=()=>renderSchedules(snapshot)
+  for(const id of ['machine','condition','order'])$(id).onchange=()=>renderSchedules(snapshot)
+  $('clear').onclick=()=>showSchedules()
   function renderOverview(db) {
     const home=$('home')
-    const info=window.Desk.overview(db,live && !demo?Date.now():Date.parse(db.capturedAt))
+    const now=clock(db), info=window.Desk.overview(db,now)
     const device=id=>db.devices.find(d=>d.id===id)
     $('heading').textContent='工作总览'
-    $('caption').textContent='检查于 '+time(db.capturedAt)+' · '+(info.expired?'设备状态待刷新':
-      info.sessions===null?'暂无活动汇总':'近 24 小时有 '+info.sessions+(info.limited?'+':'')+' 个会话更新'+(info.missing?'，'+info.missing+' 台采集未更新':''))+
-      ' · '+info.pending+' 项工作待关注'
-    $('count').replaceChildren(node('strong','',info.expired?'—':info.reached+' / '+db.devices.length),node('span','','采集时可达'))
+    $('caption').textContent='检查于 '+time(db.capturedAt)+(info.expired?' · 设备状态待刷新':
+      info.sessions===null?'':' · 近 24 小时有 '+info.sessions+(info.limited?'+':'')+' 个会话更新'+(info.missing?'，'+info.missing+' 台未更新':''))
+    $('count').replaceChildren()
     const go=(view,id='',scope='')=>{
       selected=id
       project=scope
@@ -175,13 +377,14 @@
       const card=node('section','panel')
       const header=node('div','panel-heading')
       const jump=node('button','see',caption+' →')
-      jump.onclick=()=>go(view)
+      jump.onclick=()=>view==='schedules'?showSchedules():go(view)
       header.append(node('h2','',title),jump)
       card.append(header)
       return card
     }
     const left=node('div','stack'),right=node('div','stack')
-    const projects=panel('定时项目','全部项目','projects')
+    renderAgenda(db,info,now,go,panel,left)
+    const projects=panel('项目监测','全部项目','projects')
     for(const p of info.projects){
       const heading=node('div','project-head')
       const status=p.total ? p.fresh+' / '+p.total+' 路有更新'+(p.missing?' · 缺 '+p.missing+' 组':'') : '数据待更新'
@@ -189,7 +392,7 @@
       projects.append(heading)
       for(const r of filter(db,'',p.project).filter(r=>r.source==='monitor')){
         const m=r.metrics
-        const old=info.expired || r.state==='stale' || (m && live && !demo && Date.now()-Date.parse(m.asOf)>300000)
+        const old=info.expired || r.state==='stale' || (m && live && Date.now()-Date.parse(m.asOf)>300000)
         const b=node('button','monitor-row')
         b.onclick=()=>go('projects',r.id,p.project)
         const title=node('span','itemtitle')
@@ -201,7 +404,7 @@
       }
       if(p.total)projects.append(node('p','metric-note','24h · '+p.calls+' 次调用，'+p.failed+' 次失败'+(p.missing?' · 已排除缺失组':'')+' · 点开查看时段'))
     }
-    if(!info.projects.length)projects.append(node('p','muted','接入定时项目后，可以在这里查看输入更新和调用记录。'))
+    if(!info.projects.length)projects.append(node('p','muted','接入项目指标后，可以在这里查看输入更新和调用记录。'))
     const tasks=panel('任务与回执','查看记录','projects')
     const jobs=db.runs.filter(r=>r.source!=='monitor')
     for(const r of jobs.slice(0,5)){
@@ -213,7 +416,7 @@
       tasks.append(b)
     }
     if(!jobs.length)tasks.append(node('p','muted','暂无任务回执。通过管理机派单后，状态会在这里更新。'))
-    left.append(projects,tasks)
+    left.append(projects)
     const machines=panel('设备与助手','查看设备','devices')
     for(const d of info.devices){
       const b=node('button','summary-row')
@@ -234,7 +437,7 @@
       activity.append(b)
     }
     if(!rows.length)activity.append(node('p','muted','暂无可用的近期活动。'))
-    right.append(machines,activity)
+    right.append(machines,tasks,activity)
     home.replaceChildren(left,right)
   }
   function detailRun(r,d) {
@@ -262,20 +465,20 @@
     el.append(b)
   }
   function checkAge(){
-    $('age').hidden=!live || demo || Date.now()-Date.parse(snapshot.capturedAt)<=300000
+    $('age').hidden=!live || Date.now()-Date.parse(snapshot.capturedAt)<=300000
   }
   function render() {
     checkAge()
-    const db = demo ? sample : snapshot
+    const db = snapshot
     if (project!=='' && !db.runs.some(r=>r.project===project)) project=''
     const stats = summary(db, filter(db,'', project)), hardware = tab==='devices'
-    $('snap').disabled=!snapshot
-    for (const [id,on] of Object.entries({demo,snap:!demo,overview:tab==='overview',devices:hardware,projects:tab==='projects',activity:tab==='activity'})) $(id).setAttribute('aria-pressed',String(on))
-    $('refresh').hidden=!live||demo
-    $('timer').hidden=!live||demo
+    for(const id of views)$(id).setAttribute('aria-pressed',String(tab===id))
+    if(live && (location.hash || tab!=='overview') && location.hash!=='#'+tab)history.replaceState(null,'','#'+tab)
+    $('refresh').hidden=!live
+    $('timer').hidden=!live
     $('notice').hidden=true
     $('channel').hidden=true
-    $('mode').textContent=demo?'演示数据  /  虚构设备与任务':live?'我的设备  /  只读检查':'本地快照  /  采集时状态'
+    $('mode').textContent=example?'离线示例  /  虚构设备与任务':live?'我的设备  /  只读检查':'本地快照  /  采集时状态'
     $('heading').textContent=hardware?'设备概览':'项目进展'
     $('caption').textContent=hardware?'查看每台电脑的连接情况和助手状态。':db.runs.length?'沿着同一个项目，查看不同设备上的工作与交付。':'这份快照只包含设备检查结果。'
     if(tab==='projects'){
@@ -287,7 +490,7 @@
         $('caption').textContent=runs[0].project+' · '+sum('fresh')+' / '+sum('total')+' 路有更新 · 24h 共 '+sum('calls24h')+' 条调用，'+sum('failed24h')+' 条失败'+coverage
       }
     }
-    $('date').textContent=demo?'示例内容，与实际设备无关':'采集于 '+new Date(db.capturedAt).toLocaleString('zh-CN',{hour12:false})+(live?($('auto').checked?' · 页面可见时每分钟刷新':' · 手动刷新'):' · 离线报告')
+    $('date').textContent=example?'示例内容，与实际设备无关':'采集于 '+new Date(db.capturedAt).toLocaleString('zh-CN',{hour12:false})+(live?($('auto').checked?' · 页面可见时每分钟刷新':' · 手动刷新'):' · 离线报告')
     $('count').replaceChildren()
     if (hardware || db.runs.length) $('count').append(node('strong','',hardware?stats.reached+' / '+db.devices.length:String(stats.pending)),node('span','',hardware?'采集时可达':'需关注的记录'))
     const scope=$('scope')
@@ -300,13 +503,16 @@
     const list=$('list'),detail=$('detail')
     list.replaceChildren();detail.replaceChildren()
     $('home').hidden=tab!=='overview'
-    $('workspace').hidden=tab==='overview'
+    $('metrics').hidden=tab!=='overview'
+    $('scheduleBoard').hidden=tab!=='schedules'
+    $('workspace').hidden=tab==='overview'||tab==='schedules'
     $('home').replaceChildren()
     if(tab==='overview')return renderOverview(db)
+    if(tab==='schedules')return renderSchedules(db)
     if(tab==='activity')return renderActivity(db)
     const entries = hardware ? db.devices : filter(db,'',project)
     if (!entries.length) {
-      list.append(node('h2','blank','还没有项目记录'),node('p','empty',live?'助手活动不会自动归入项目。切换到演示数据可以查看跨设备任务。':'导入带项目和运行记录的快照，或切换到演示数据体验项目视图。'))
+      list.append(node('h2','blank','还没有项目记录'),node('p','empty',live?'助手活动与定时任务不会自动归入项目。':'请导入带项目和运行记录的快照。'))
       detail.append(node('h2','','如何归属项目'),node('p','explain','任务需要明确的项目标识。无法确认归属的会话会单独列出。'))
       return
     }
@@ -324,19 +530,15 @@
       detailRun(active,findDevice(active))
     }
   }
-  function switchMode(value) {
-    demo=value;tab=demo?'overview':firstTab(snapshot);project='';channel='';selected='';$('error').hidden=true;$('journalError').hidden=true;render()
-  }
   $('overview').onclick=()=>{tab='overview';selected='';render()}
   $('devices').onclick=()=>{tab='devices';selected='';render()}
   $('activity').onclick=()=>{tab='activity';selected='';channel='';render()}
   $('channel').onchange=()=>{channel=$('channel').value;selected='';render()}
   $('projects').onclick=()=>{tab='projects';selected='';render()}
-  $('demo').onclick=()=>switchMode(true)
-  $('snap').onclick=()=>switchMode(false)
+  $('schedules').onclick=()=>showSchedules()
   $('refresh').onclick=async()=>{
     const button=$('refresh')
-    if(!live || demo || button.disabled)return
+    if(!live || button.disabled)return
     button.disabled=true
     button.textContent='检查中…'
     $('error').hidden=true
@@ -346,44 +548,46 @@
         signal:AbortSignal.timeout(28000)
       })
       if(!response.ok)throw Error('refresh')
-      snapshot=validate(await response.json())
-      if(!demo)render()
+      snapshot=display(await response.json())
+      render()
     } catch {
-      if(!demo){
-        $('error').hidden=false
-        $('error').textContent='刷新未完成，仍显示上次的检查结果。请确认 CueUp 服务正在运行。'
-      }
+      $('error').hidden=false
+      $('error').textContent='刷新未完成，仍显示上次的检查结果。请确认 CueUp 服务正在运行。'
     } finally {button.textContent='刷新设备';button.disabled=false}
   }
   if(live){
     window.addEventListener('hashchange',()=>{
       const target=location.hash.slice(1)
-      if(!demo && ['projects','devices','activity','overview'].includes(target)) $(target).click()
+      if(views.includes(target))$(target).click()
+      else if(!target)$('overview').click()
     })
     let syncing=false
     async function sync(){
-      if(syncing || demo || document.hidden || $('refresh').disabled)return
+      if(syncing || document.hidden || $('refresh').disabled)return
       const previous=snapshot
       syncing=true
       try {
         const response=await fetch('/api/status',{headers:{'X-CueUp':'status'},redirect:'error',signal:AbortSignal.timeout(4000)})
         if(!response.ok)throw Error('status')
-        const next=validate(await response.json())
-        if(previous!==snapshot || demo || $('refresh').disabled)return
+        const next=display(await response.json())
+        if(previous!==snapshot || $('refresh').disabled)return
         $('journalError').hidden=true
         if(JSON.stringify(next)!==JSON.stringify(previous)){
           snapshot=next
           render()
         }
       }catch{
-        if(!demo)$('journalError').hidden=false
+        $('journalError').hidden=false
       }finally{syncing=false}
     }
+    let minute=Math.floor(Date.now()/60000)
     setInterval(()=>{
-      if(demo || document.hidden)return
+      if(document.hidden)return
       const wasHidden=$('age').hidden
       checkAge()
-      if(wasHidden!==$('age').hidden && tab==='overview')render()
+      const nextMinute=Math.floor(Date.now()/60000)
+      if((wasHidden!==$('age').hidden || minute!==nextMinute) && ['overview','schedules'].includes(tab))render()
+      minute=nextMinute
       sync()
     },5000)
     document.addEventListener('visibilitychange',sync)
@@ -392,7 +596,7 @@
     $('auto').onchange=()=>{
       clearInterval(timer)
       if($('auto').checked)timer=setInterval(()=>{
-        if(!document.hidden && !demo)$('refresh').click()
+        if(!document.hidden)$('refresh').click()
       },60000)
       render()
     }
@@ -403,8 +607,13 @@
     if(!file)return
     try {
       if(file.size>524288) throw new Error('过大')
-      snapshot=validate(JSON.parse(await file.text()))
-      switchMode(false)
+      snapshot=display(JSON.parse(await file.text()))
+      example=false
+      tab=firstTab(snapshot)
+      project=channel=selected=''
+      $('error').hidden=true
+      resetFilters()
+      render()
     } catch {
       $('error').hidden=false
       $('error').textContent='导入失败。请检查快照格式和 512 KiB 大小限制。原有数据已保留。'

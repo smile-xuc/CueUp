@@ -8,7 +8,39 @@
       "os": "macOS",
       "runtime": "Codex",
       "link": "local",
-      "check": "cli"
+      "check": "cli",
+      "schedules": [
+        {
+          "source": "codex",
+          "asOf": "2026-12-12T01:30:00Z",
+          "stale": false,
+          "jobs": [
+            {
+              "title": "整理本周设计评审",
+              "mode": "enabled",
+              "rate": "cron 0 10 * * 6",
+              "result": "unknown",
+              "lastAt": null,
+              "nextAt": "2026-12-12T02:00:00Z"
+            }
+          ]
+        },
+        {
+          "source": "launchd",
+          "asOf": "2026-12-12T01:30:00Z",
+          "stale": false,
+          "jobs": [
+            {
+              "title": "同步本地素材索引",
+              "mode": "enabled",
+              "rate": "every 600",
+              "result": "unknown",
+              "lastAt": null,
+              "nextAt": null
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "mini",
@@ -42,7 +74,48 @@
             "signal": "closed"
           }
         ]
-      }
+      },
+      "schedules": [
+        {
+          "source": "hermes",
+          "asOf": "2026-12-12T01:30:00Z",
+          "stale": false,
+          "jobs": [
+            {
+              "title": "整理晨间阅读清单",
+              "mode": "enabled",
+              "rate": "cron 45 9 * * *",
+              "result": "ok",
+              "lastAt": null,
+              "nextAt": "2026-12-12T01:45:00Z"
+            },
+            {
+              "title": "检查资料库更新",
+              "mode": "enabled",
+              "rate": "every 900",
+              "result": "ok",
+              "lastAt": "2026-12-12T01:21:00Z",
+              "nextAt": "2026-12-12T01:36:00Z"
+            },
+            {
+              "title": "发布前文档核对",
+              "mode": "complete",
+              "rate": "once",
+              "result": "ok",
+              "lastAt": "2026-12-12T01:10:00Z",
+              "nextAt": null
+            },
+            {
+              "title": "整理选题池",
+              "mode": "enabled",
+              "rate": "cron 30 10 * * 6",
+              "result": "ok",
+              "lastAt": null,
+              "nextAt": "2026-12-12T02:30:00Z"
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "air",
@@ -90,7 +163,40 @@
             "signal": "failed"
           }
         ]
-      }
+      },
+      "schedules": [
+        {
+          "source": "openclaw",
+          "asOf": "2026-12-12T01:30:00Z",
+          "stale": false,
+          "jobs": [
+            {
+              "title": "检查预览版兼容性",
+              "mode": "enabled",
+              "rate": "every 1800",
+              "result": "error",
+              "lastAt": "2026-12-12T01:12:00Z",
+              "nextAt": "2026-12-12T01:42:00Z"
+            },
+            {
+              "title": "归档跨平台测试记录",
+              "mode": "enabled",
+              "rate": "cron 0 11 * * *",
+              "result": "unknown",
+              "lastAt": null,
+              "nextAt": "2026-12-12T03:00:00Z"
+            },
+            {
+              "title": "旧版回归测试",
+              "mode": "paused",
+              "rate": "every 3600",
+              "result": "unknown",
+              "lastAt": null,
+              "nextAt": null
+            }
+          ]
+        }
+      ]
     },
     {
       "id": "linux",

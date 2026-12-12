@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, constants, readFile } from 'node:fs/promises'
 import { dataDirectory } from './paths.mjs'
+import { readSchedules, scheduleSources } from './schedules.mjs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import Desk from './model.js'
 import { hermesActivity, windowsActivity, parseActivity } from './activity.mjs'
@@ -41,7 +42,8 @@ export function inventory(rows) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 12) throw Error('设备数需为 1 到 12')
   const devices = rows.map(row => {
     if (!row || typeof row.profile !== 'string' || !Object.hasOwn(profiles, row.profile) ||
-      !Object.keys(row).every(k=>['id','name','profile','alias','observe','dispatch'].includes(k))) throw Error('无效的设备配置')
+      !Object.keys(row).every(k=>['id','name','profile','alias','observe','dispatch','schedules','launchAgents'].includes(k))) throw Error('无效的设备配置')
+    scheduleSources(row)
     if (row.dispatch !== undefined && (typeof row.dispatch !== 'boolean' ||
       !['hermes','openclaw'].includes(row.profile))) throw Error('仅 Hermes 与 OpenClaw 可选择单次派单')
     if (row.observe !== undefined && (typeof row.observe !== 'boolean' ||
@@ -73,8 +75,9 @@ async function checkDevice({profile,alias,observe}) {
   return stdout
 }
 
-export async function collect(rows, probe = checkDevice) {
+export async function collect(rows, probe = checkDevice, scheduleProbe) {
   const base = inventory(rows)
+  const schedules=Promise.all(rows.map(row=>readSchedules(row,sshOptions,scheduleProbe)))
   const devices = await Promise.all(base.map(async (device, i) => {
     const row = rows[i]
     try {
@@ -91,5 +94,7 @@ export async function collect(rows, probe = checkDevice) {
       return result
     } catch { return row.observe ? {...device,activity:null} : device }
   }))
+  const groups=await schedules
+  devices.forEach((device,i)=>{if(groups[i])device.schedules=groups[i]})
   return Desk.validate({schema:1,capturedAt:new Date().toISOString(),devices,runs:[]})
 }

@@ -5,13 +5,14 @@ import Desk from '../src/model.js'
 
 const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8')
 export async function report(snapshot = null, { live = false } = {}) {
-  if (snapshot !== null) Desk.validate(snapshot)
-  const sample = Desk.validate(JSON.parse(await read('examples/demo.json')))
+  if (live && snapshot === null) throw Error('需要本机快照')
+  const example = snapshot === null
+  snapshot = Desk.display(example ? JSON.parse(await read('examples/demo.json')) : snapshot)
   const code = (await read('src/model.js')) + '\n' + (await read('src/app.js'))
   const digest = createHash('sha256').update(code).digest('base64')
   const content = { DIGEST:digest, CODE:code, STYLE:await read('src/style.css'),
     CONNECT:live ? "'self'" : "'none'",
-    SEED: JSON.stringify({snapshot,sample,live}).replaceAll('<','\\u003c') }
+    SEED: JSON.stringify({snapshot,example,live}).replaceAll('<','\\u003c') }
   return (await read('src/template.html')).replace(/__(STYLE|CODE|DIGEST|SEED|CONNECT)__/g, (_,key)=>content[key])
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

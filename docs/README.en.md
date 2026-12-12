@@ -12,11 +12,11 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ## Current development build
 
-The new overview shows device checks, previous project inputs, six four-hour intervals and task receipts. Try `node scripts/cueup.mjs brief` to read cached counts and recent tasks. `check research` looks for supported flags on one machine. Add `--project Weekly` before `--confirm` to group dispatches. Only the local journal receives the project label. Visible pages sync cached data and receipts every five seconds. This does not cause remote polling. See the [Codex skill](../.agents/skills/cueup/SKILL.md). The public download still contains v0.2.0 under the former name CrewUP. Build from source for the current CueUp interface. If only the legacy directory `~/.local/share/CrewUP` exists, CueUp will continue to use it. When both directories exist, CueUp uses its own directory without merging data.
+The overview highlights recent failures and upcoming scheduled jobs alongside device checks, project metrics and receipts. Try `node scripts/cueup.mjs brief` to read cached counts and recent tasks. `check research` looks for supported flags on one machine. Add `--project Weekly` before `--confirm` to group dispatches. Only the local journal receives the project label. Visible pages sync cached data and receipts every five seconds. This does not cause remote polling. See the [Codex skill](../.agents/skills/cueup/SKILL.md). The public download still contains v0.2.0 under the former name CrewUP. Build from source for the current CueUp interface. If only the legacy directory `~/.local/share/CrewUP` exists, CueUp will continue to use it. When both directories exist, CueUp uses its own directory without merging data.
 
 ## Try it
 
-Open the standalone demo in a browser or run these commands with Node.js 20 or later. No package installation or AI credentials are required. Tests also need Python 3 with sqlite3.
+Open the standalone demo in a browser or run these commands with Node.js 20 or later. No package installation or AI credentials are required. Tests also need Python 3.9 or later with sqlite3.
 
 ```sh
 git clone https://github.com/smile-xuc/CueUp.git
@@ -25,7 +25,7 @@ npm test
 npm start
 ```
 
-Visit [127.0.0.1:4178](http://127.0.0.1:4178/). The UI is currently in Chinese. Select **演示数据** for fictional examples, **我的设备** for your machines and **刷新设备** for a fresh check.
+Visit [127.0.0.1:4178](http://127.0.0.1:4178/). The UI is currently in Chinese. The live workspace loads only your devices. Choose **刷新设备** for a fresh check. The offline build includes fictional examples.
 
 By default only the local Codex executable is checked. For remote checks, use a trusted, private checkout on macOS or Linux with an existing SSH configuration. Save a device inventory outside the repository at `~/.local/share/CueUp/devices.json` and restart the service.
 
@@ -39,11 +39,15 @@ By default only the local Codex executable is checked. For remote checks, use a 
 
 Use only trusted SSH aliases. Remove entries you do not use. The optional profiles check Hermes on macOS (`hermes`), the OpenClaw loopback listener on Windows (`openclaw`), and Codex on Linux (`linux`). A successful check does not imply that an assistant is idle or ready. See [security](../SECURITY.md).
 
-## Scope of v0.2.0
+## Scheduled jobs
+
+Opt in with `"schedules":true` on individual entries. The [schedule view](schedules.md) shows job names, cadence, last result and next run. It supports local Codex automation files (Python 3.11+), Hermes jobs on macOS and the OpenClaw cron list on Windows (Python 3.9+). Use `python3` on macOS and Linux and `python` on Windows. You can also select specific macOS user services via `"launchAgents":{"org.example.index":"Index"}`. Codex times are estimates for simple daily and weekly rules. Unavailable or stale sources are excluded from current totals. Keep job names private. No job is executed or edited by this view.
+
+## Recent activity
 
 Turn on `observe` per Hermes or OpenClaw device to see **活动** (Activity). It is off by default. CueUp groups sessions updated within 24 hours by machine and channel. Hermes uses local read-only SQLite aggregates. OpenClaw uses the installed sessions CLI, capped at 100 results per machine. The latest signal in a group does not describe all entries. Missing data is marked stale and excluded from current totals.
 
-Checks run on startup and manual refresh. Optional one-minute refresh runs while the tab is visible outside demo mode. In the demo, filter **项目** by **资料同步** to see a [project monitor](projects.md) across two machines. Existing bots stay in control of their conversations.
+Checks run on startup and manual refresh. Optional one-minute refresh runs while the live tab is visible. In the offline example, filter **项目** by **资料同步** to see a [project monitor](projects.md) across two machines. Existing bots stay in control of their conversations.
 
 ## Dispatch from Codex
 
