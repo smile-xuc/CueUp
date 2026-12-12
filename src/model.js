@@ -148,11 +148,56 @@
     return data.runs.filter(r => (!device || r.device === device) &&
       (project === '' || project === r.project))
   }
+  // Project reminders are a view over immutable observations. A local check
+  // only applies to a reply, never to telemetry or another task state.
+  function projectRows(db,now){
+    const expired=now-Date.parse(db.capturedAt)>300000
+    return db.runs.map(r=>r.source==='monitor' && r.metrics &&
+      (expired || now-Date.parse(r.metrics.asOf)>300000) ? {...r,state:'stale'} : r)
+  }
+  function workQueue(entries,checked=new Set()){
+    const attention=[], reviewed=[]
+    let monitors=0, replies=0, outdated=0
+    for(const r of entries){
+      if(r.state==='review' && checked.has(r.id)){
+        reviewed.push(r)
+        continue
+      }
+      if(!['waiting','review','unknown','delayed','errors','stale'].includes(r.state))continue
+      attention.push(r)
+      if(r.source==='monitor'){
+        if(r.state==='stale' || r.state==='unknown')outdated++
+        else monitors++
+      }
+      if(r.state==='review')replies++
+    }
+    return {all:entries,attention,reviewed,monitors,outdated,replies,other:attention.length-monitors-outdated-replies}
+  }
+  function workAdvice(r){
+    if(r.source==='monitor'){
+      const m=r.metrics
+      if(!m)return ['本次没有收到可用的监测数据。','核对设备连接和采集来源，获取新的读数。']
+      if(r.state==='stale')return ['监测读取失败或数据已超过 5 分钟。下方保留上次读数。','先更新数据，再判断项目是否仍有异常。']
+      const issues=[]
+      if(m.fresh<m.total)issues.push('近 '+m.windowMinutes+' 分钟有 '+(m.total-m.fresh)+' / '+m.total+' 路输入没有更新。')
+      if(m.failed24h)issues.push('近 24 小时有 '+m.failed24h+' / '+m.calls24h+' 次调用失败。')
+      if(!issues.length)return null
+      return [issues.join(''),(m.fresh<m.total?'在来源设备核对最近输入和预期更新频率。':'')+
+        (m.failed24h?'对照调用记录排查失败时段。':'')]
+    }
+    const where=r.source==='desk'?'派单时的 Codex 对话或终端':r.source==='telegram'?'原 Telegram 对话':'原任务入口'
+    switch(r.state){
+      case 'waiting':return ['还在等待回复，执行进度尚未确认。','先在'+where+'查看进度，避免重复派单。']
+      case 'review':return ['已有回复或交付摘要，仍需人工核对。','回到'+where+'，对照原始要求核对结果。']
+      case 'unknown':return ['尚无足够信息确认执行结果。','先在'+where+'和执行设备核实任务是否完成，再决定是否重试。']
+      default:return null
+    }
+  }
   function summary(data, entries = data.runs) {
     return {
       reached: data.devices.filter(d => d.link !== 'unknown').length,
       projects: [...new Set(data.runs.map(r => r.project).filter(p => p !== null))],
-      pending: entries.filter(r => ['waiting','review','unknown','delayed','errors','stale'].includes(r.state)).length
+      pending: workQueue(entries).attention.length
     }
   }
   function overview(db,now=Date.now()){
@@ -197,7 +242,7 @@
     }
   }
   const api = { state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview,
-    brand,display,safeTitle,validateSchedules,scheduleRows,scheduleSummary,scheduleNames }
+    brand,display,safeTitle,validateSchedules,scheduleRows,scheduleSummary,scheduleNames,projectRows,workQueue,workAdvice }
   if (typeof module !== 'undefined') module.exports = api
   else root.Desk = api
 })(globalThis)

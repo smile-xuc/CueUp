@@ -208,3 +208,49 @@ footer.wrap{padding-block:24px 40px;gap:8px;flex-wrap:wrap}
   .metric:after{right:10px;top:9px}
   .metric strong{font-size:22px}
 }
+
+/* Drill-downs share the same controls on the schedule and project views. */
+.action{font-size:13px;font-weight:550;border-radius:9px;border:1px solid #d6e1db;padding:8px 13px;color:var(--green);background:#fff;line-height:1.5}
+.action:hover:not(:disabled){background:var(--mint);border-color:#8cb4a5}
+.action.primary{color:#fff;background:#165945;border-color:#165945}
+.action.primary:hover:not(:disabled){color:#fff;background:#114b3a}
+.actions,#workViews,.detailFoot,#workFeedback,.guide{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.copyText{flex-basis:100%;min-width:0;min-height:96px;font-family:inherit;font-size:13px;line-height:1.5;border:1px solid #8cb4a5;border-radius:8px;padding:8px}
+.guide{padding:11px 14px;border-radius:10px;background:#fff0e5;color:#8c3d24;font-size:13px;margin:0 0 12px;gap:6px 14px}
+.guide p{color:inherit;font-size:13px}
+.job.problem{padding-bottom:12px}
+#jobs .job:last-child{border-bottom-left-radius:17px;border-bottom-right-radius:17px}
+.problem>.itemtitle:first-child{cursor:pointer}
+.problem>.itemtitle:first-child:hover strong{text-decoration:underline}
+.toggleFailure{display:flex;align-items:center;justify-content:center;justify-self:center;min-height:36px}
+.toggleFailure .pill{padding-inline:8px}
+.toggleFailure:hover .pill{background:#fbe2d4}
+.chevron{width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 2px 0}
+[aria-expanded=true] .chevron{transform:rotate(225deg);margin-top:3px}
+.failureDetail{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;padding-top:14px;border-top:1px solid #f3e2d6}
+.failureDetail strong,.advice strong{display:block;font-size:13px;margin-bottom:4px;font-weight:600}
+.failureDetail p,.advice p{color:#4f605c;line-height:1.65}
+.detailFoot{grid-column:1/-1;justify-content:space-between;margin-bottom:4px}
+#workFilters{margin-bottom:15px}
+#workHint{font-size:13px;margin:11px 2px 0}
+#workFeedback{margin-top:12px;padding:9px 14px;font-size:13px;background:var(--mint);color:var(--green);border-radius:10px;justify-content:space-between;overflow-wrap:anywhere}
+#workFeedback .action{padding:5px 12px}
+.pill.checked{color:#17674e;background:var(--mint)}
+.advice{padding:14px;border-radius:11px;margin-bottom:16px;background:#eff6f1}
+.advice strong{color:var(--green)}
+.advice p+strong{margin-top:10px}
+#detail .actions{margin-top:16px}
+#detail>.action{margin:0 6px 6px 0}
+#detail .explain{margin:10px 0;font-size:13px}
+@media(max-width:720px){
+  #jobs .problem>.itemtitle:first-child{padding-right:94px}
+  .toggleFailure{grid-column:2;grid-row:1;align-self:start;justify-self:end;margin-top:-4px}
+  .failureDetail{grid-template-columns:1fr;gap:11px}
+  .failureDetail p,.advice p{font-size:13px}
+  .detailFoot .actions{margin-top:4px}
+  .detailFoot .action{padding:9px 10px}
+  #workViews{gap:6px}
+  #workViews .origin{padding:7px 9px}
+  #workViews .origin span{margin-left:4px}
+  #workHint{font-size:12px}
+}

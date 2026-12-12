@@ -10,6 +10,51 @@ import { createDesk } from './reference/serve.mjs'
 const sample=()=>Desk.validate(JSON.parse(readFileSync(new URL('../examples/demo.json',import.meta.url))))
 const target={id:'mini',profile:'hermes',name:'Example',alias:'example-lab',dispatch:true}
 
+test('待关注按记录计数，核对只影响选中的回复，可撤销且不改变回执',()=>{
+  const db=sample(),original=structuredClone(db)
+  const reply=db.runs.find(r=>r.state==='review')
+  const all=Desk.workQueue(db.runs)
+  assert.equal(all.attention.length,Desk.summary(db).pending)
+  assert.deepEqual([all.replies,all.other,all.monitors,all.outdated],[1,2,1,0])
+  const checked=new Set(db.runs.map(r=>r.id))
+  const marked=Desk.workQueue(db.runs,checked)
+  assert.deepEqual(marked.reviewed,[reply])
+  assert.deepEqual(marked.attention,all.attention.filter(r=>r!==reply))
+  assert.equal(Desk.workQueue(Desk.filter(db,'',reply.project),checked).attention.length,0)
+  checked.delete(reply.id)
+  assert.deepEqual(Desk.workQueue(db.runs,checked),all)
+  assert.deepEqual(db,original)
+})
+
+test('延迟且有失败的同一监测只算一次，过期和缺失另列，刷新后重新判断',()=>{
+  const db=sample(), now=Date.parse(db.capturedAt)
+  const queue=t=>Desk.workQueue(Desk.projectRows(db,t))
+  const fresh=queue(now+300000)
+  assert.equal(fresh.monitors,1)
+  const [why,action]=Desk.workAdvice(fresh.attention.find(r=>r.source==='monitor'))
+  assert.match(why,/1 \/ 2 路输入/)
+  assert.match(why,/1 \/ 12 次调用失败/)
+  assert.match(action,/失败时段/)
+  const old=queue(now+300001)
+  assert.deepEqual([old.monitors,old.outdated,old.attention.length],[0,2,5])
+  assert.match(Desk.workAdvice(old.attention.at(-1))[0],/5 分钟/)
+  assert.deepEqual(queue(now),fresh)
+  const last=db.runs.at(-1)
+  last.metrics=null
+  last.state='unknown'
+  const missing=queue(now)
+  assert.deepEqual([missing.monitors,missing.outdated,missing.other],[0,1,2])
+  assert.match(Desk.workAdvice(last)[0],/监测数据/)
+})
+
+test('不同入口给出可核查的下一步，执行中和已验收的工作不提醒',()=>{
+  const {runs}=sample()
+  assert.match(Desk.workAdvice(runs[0])[1],/避免重复派单/)
+  assert.match(Desk.workAdvice(runs[2])[1],/Telegram/)
+  assert.match(Desk.workAdvice(runs[4])[1],/原 Telegram 对话/)
+  for(const i of [1,3,5])assert.equal(Desk.workAdvice(runs[i]),null)
+})
+
 test('总览和简报按项目聚合，过期读数保留缺失数，隐藏旧的运行状态',()=>{
   const db=sample(), now=Date.parse(db.capturedAt)
   const fresh=Desk.overview(db,now)

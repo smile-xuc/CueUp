@@ -12,6 +12,8 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ## Current development build
 
+Open [last-run failures](http://127.0.0.1:4178/#failures) for enabled schedules whose latest run failed. Expand a row to see the source, timing and suggested checks. [Work needing attention](http://127.0.0.1:4178/#attention) lists pending tasks, replies awaiting review and project monitoring issues. Marking a reply as checked only updates this browser's reminder list. You can undo it. The original receipt and acceptance status stay unchanged.
+
 The overview highlights recent failures and upcoming scheduled jobs alongside device checks, project metrics and receipts. Try `./target/release/cueup brief` to read cached counts and recent tasks. `check research` looks for supported flags on one machine. Add `--project Weekly` before `--confirm` to group dispatches. Only the local journal receives the project label. Visible pages sync cached data and receipts every five seconds. This does not cause remote polling. See the [Codex skill](../.agents/skills/cueup/SKILL.md). The public download still contains v0.2.0 under the former name CrewUP. Build from source for the current CueUp interface. If only the legacy directory `~/.local/share/CrewUP` exists, CueUp will continue to use it. When both directories exist, CueUp uses its own directory without merging data.
 
 ## Try it

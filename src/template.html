@@ -48,18 +48,24 @@
       </select>
     </div>
     <div class="results"><span id="matches" role="status"></span><button class="see" id="clear">重置筛选</button></div>
+    <div id="failureGuide" class="guide" hidden></div>
     <section class="schedule-list" aria-label="定时任务清单">
       <div class="job headings"><span>任务 / 频率</span><span>设备 / 来源</span><span>上次执行</span><span>下次运行</span><span>状态</span></div>
       <div id="jobs"></div>
     </section>
     <p class="metric-note" id="scheduleNote"></p>
   </div>
+  <div id="workFilters" hidden>
+    <div id="workViews" role="group" aria-label="按关注状态筛选"></div>
+    <p id="workHint"></p>
+    <div id="workFeedback" role="status" hidden></div>
+  </div>
   <div class="columns" id="workspace">
     <section id="list" aria-label="记录"></section>
     <aside aria-live="polite" id="detail"></aside>
   </div>
 </main>
-<footer class="wrap"><span>CueUp · 本地只读 · v0.3.0-dev.4</span><span id="date" aria-live="polite"></span></footer>
+<footer class="wrap"><span>CueUp · 本地只读 · v0.3.0-dev.5</span><span id="date" aria-live="polite"></span></footer>
 <script id="data" type="application/json">__SEED__</script>
 <script>__CODE__</script>
 </body>
