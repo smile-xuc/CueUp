@@ -1,9 +1,9 @@
 {
-  "name": "crewup",
+  "name": "cueup",
   "private": true,
   "version": "0.3.0-dev.1",
   "license": "MIT",
-  "description": "CrewUP — a local-first workspace for your computers, assistants and projects",
+  "description": "CueUp — a local-first workspace for your computers, assistants and projects",
   "scripts": {
     "start": "node scripts/serve.mjs",
     "build": "node scripts/build.mjs",

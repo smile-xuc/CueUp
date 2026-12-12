@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dispatch } from '../scripts/crew.mjs'
+import { dispatch } from '../scripts/cueup.mjs'
 import { collect } from '../src/collect.mjs'
 import { withProjects } from '../src/projects.mjs'
 import { reconcile } from '../src/activity.mjs'
@@ -85,7 +85,7 @@ test('任务只通过标准输入传递，OpenClaw 每次独立会话，回复�
     assert.doesNotMatch(JSON.stringify(result),/private/)
   }
   assert.match(commands[0],/hermes chat --query-file - --oneshot --quiet/)
-  assert.match(commands[1],/agent:main:crewup-[a-f0-9-]+ --message-file - --json/)
+  assert.match(commands[1],/agent:main:cueup-[a-f0-9-]+ --message-file - --json/)
   assert.notEqual(commands[1],commands[2])
   assert.doesNotMatch(JSON.stringify(events),/unexpected|ok|private/)
   assert.deepEqual(events.map(e=>e[2]),['start','reply','start','reply','start','reply'])

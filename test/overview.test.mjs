@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { once } from 'node:events'
 import Desk from '../src/model.js'
-import { dispatch, check } from '../scripts/crew.mjs'
+import { dispatch, check } from '../scripts/cueup.mjs'
 import { receipts } from '../src/receipts.mjs'
 import { createDesk } from '../scripts/serve.mjs'
 
@@ -97,7 +97,7 @@ test('回执轮询无需 SSH，能看到派单状态变化，读取异常不影�
   service.listen(0,'127.0.0.1')
   await once(service,'listening')
   t.after(()=>{service.closeAllConnections();service.close()})
-  const get=()=>fetch('http://127.0.0.1:'+service.address().port+'/api/status',{headers:{'X-CrewUP':'status'}})
+  const get=()=>fetch('http://127.0.0.1:'+service.address().port+'/api/status',{headers:{'X-CueUp':'status'}})
   const item={id:'b'.repeat(32),device:target.id,at:1000}
   log=JSON.stringify({...item,phase:'start',project:'验收'})
   assert.equal((await (await get()).json()).runs.at(-1).state,'waiting')

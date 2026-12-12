@@ -3,6 +3,16 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createDesk } from '../scripts/serve.mjs'
 import { collect, inventory } from '../src/collect.mjs'
+import { dataDirectory } from '../src/paths.mjs'
+import { join } from 'node:path'
+
+test('新安装使用 CueUp，只有旧目录时继续使用原清单，两个目录不混用',()=>{
+  const fresh=join('home','.local','share','CueUp')
+  const legacy=join('home','.local','share','CrewUP')
+  assert.equal(dataDirectory('home',()=>false),fresh)
+  assert.equal(dataDirectory('home',p=>p===legacy),legacy)
+  assert.equal(dataDirectory('home',()=>true),fresh)
+})
 
 const devices = [
   {id:'local', name:'Local', profile:'local'},
@@ -41,20 +51,27 @@ async function start(t,fn){
 function sample(n){
   return collect(devices,async()=>'crew:process\n'+n)
 }
-const post=origin=>({method:'POST',headers:{Origin:origin,'X-CrewUP':'refresh'}})
+const post=origin=>({method:'POST',headers:{Origin:origin,'X-CueUp':'refresh'}})
 test('刷新只接受同源的固定请求，不能指定主机或传入操作',async t=>{
   let calls=0
   const base=await start(t,()=>sample(++calls))
   const response=await fetch(base)
   assert.equal(response.headers.get('cache-control'),'no-store')
   const page=await response.text()
-  assert.match(page,/CrewUP/)
+  assert.ok(page.includes('<title>CueUp · 个人多机工作台</title>'))
+  assert.ok(page.includes('Cue<b>Up</b>'))
+  assert.ok(page.includes('One cue. Your whole crew.'))
+  assert.ok(page.includes('一声令下，整个团队协同。'))
+  assert.ok(page.includes('CueUp · 本地只读'))
   assert.doesNotMatch(page,/office-mac|pc-test/)
   const endpoint=base+'/api/refresh'
   const status=base+'/api/status'
-  assert.equal((await fetch(status)).status,403)
+  assert.equal(await (await fetch(base+'/healthz')).text(),'CueUp')
+  assert.equal((await fetch(status,{headers:{'X-CrewUP':'status'}})).status,200)
   assert.equal((await fetch(status,{headers:{'X-CrewUP':'status',Origin:'https://example.org'}})).status,403)
-  const cached=await fetch(status,{headers:{'X-CrewUP':'status'}})
+  assert.equal((await fetch(status)).status,403)
+  assert.equal((await fetch(status,{headers:{'X-CueUp':'status',Origin:'https://example.org'}})).status,403)
+  const cached=await fetch(status,{headers:{'X-CueUp':'status'}})
   assert.equal((await cached.json()).devices[1].sessions24h,1)
   assert.equal((await fetch(base+'/api/send',post(base))).status,404)
   assert.equal((await fetch(endpoint)).status,405)

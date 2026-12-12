@@ -1,4 +1,4 @@
-# CrewUP 参考项目与设计取舍
+# CueUp 参考项目与设计取舍
 
 2026-12-12 核对 · 对应 v0.2.0
 
@@ -6,7 +6,7 @@
 
 ## 这一版用了哪些思路
 
-| 设计问题 | 参考 | 在 CrewUP 怎么验证 |
+| 设计问题 | 参考 | 在 CueUp 怎么验证 |
 | --- | --- | --- |
 | 不同助手怎样共用一页 | [Paperclip 适配器](https://docs.paperclip.ing/reference/adapters/overview/) 把启动、会话和结果解释交给具体集成。[DeepSeek Harness](https://www.deepseek.com/harness/zh/) 通过插件提供能力。 | [采集器](../src/collect.mjs) 按设备类型选择固定检查，[活动解析](../src/activity.mjs) 只接受统一字段。命令存在不等于助手可用。 |
 | 能看见是否就能控制 | [HAPI 的 Hub 和 Runner](https://github.com/tiann/hapi/blob/main/docs/guide/how-it-works.md) 分开组织客户端与执行端。[OpenClaw 会话协议](https://docs.openclaw.ai/gateway/protocol/rpc-session-control) 区分会话列表、订阅和控制。 | 原 Bot 保持唯一收件入口。用 [OpenClaw 的只读 CLI](https://docs.openclaw.ai/cli/sessions) 观察活动，页面不接收聊天标识、Bot 凭据或任意命令。 |

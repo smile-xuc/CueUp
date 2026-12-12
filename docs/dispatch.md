@@ -4,15 +4,15 @@
 
 ## 先看，再决定是否派单
 
-在管理机的私人、可信 CrewUP 副本内运行。前三条需要本机服务。check 只连接指定设备，plan 只读本机清单。
+在管理机的私人、可信 CueUp 副本内运行。旧命令 `node scripts/crew.mjs` 继续可用。前三条需要本机服务。check 只连接指定设备，plan 只读本机清单。
 
 ```sh
-node scripts/crew.mjs brief
-node scripts/crew.mjs status
-node scripts/crew.mjs refresh
-node scripts/crew.mjs check research
-node scripts/crew.mjs plan research --project 周报
-node scripts/crew.mjs plan test
+node scripts/cueup.mjs brief
+node scripts/cueup.mjs status
+node scripts/cueup.mjs refresh
+node scripts/cueup.mjs check research
+node scripts/cueup.mjs plan research --project 周报
+node scripts/cueup.mjs plan test
 ```
 
 - `brief` 返回设备与项目摘要以及最多五条任务状态。超过五分钟会标注 `expired`，总览和简报排除过期项目。
@@ -27,12 +27,12 @@ node scripts/crew.mjs plan test
 
 ```sh
 printf '%s\n' '给下面三个标题拟一个统一的栏目名。春游、露营、徒步。只返回标题。' |
-  node scripts/crew.mjs send research --project 周报 --confirm
+  node scripts/cueup.mjs send research --project 周报 --confirm
 ```
 
 ```sh
 printf '%s\n' '拟一份三项的浏览器兼容性检查清单。仅回复文字。' |
-  node scripts/crew.mjs send test --confirm
+  node scripts/cueup.mjs send test --confirm
 ```
 
 `--confirm` 表示本次调用方确认，无法代替操作者的授权。不要把它放入无人审核的消息转发器。助手会沿用目标机上的权限、工具和模型服务。发送给助手的内容和返回值有可能保存在原助手、模型服务或调用方的会话里。
@@ -42,15 +42,15 @@ printf '%s\n' '拟一份三项的浏览器兼容性检查清单。仅回复文�
 | 在哪台机器上运行 | 固定命令 | 验证方式 |
 | --- | --- | --- |
 | macOS · [Hermes](https://hermesagent.com/docs/reference/cli-commands) | `~/.local/bin/hermes chat --query-file - --oneshot --quiet` | `~/.local/bin/hermes chat --help` 应列出这三个参数 |
-| Windows · [OpenClaw](https://docs.openclaw.ai/cli/agent) | `openclaw.cmd agent --session-key agent:main:crewup-<uuid> --message-file - --json` | `openclaw.cmd agent --help` 应支持会话键与标准输入。仅支持已配置的 `main` 助手，UUID 由本机生成 |
+| Windows · [OpenClaw](https://docs.openclaw.ai/cli/agent) | `openclaw.cmd agent --session-key agent:main:cueup-<uuid> --message-file - --json` | `openclaw.cmd agent --help` 应支持会话键与标准输入。仅支持已配置的 `main` 助手，UUID 由本机生成 |
 
-这些命令由 [CLI](../scripts/crew.mjs) 经 SSH 启动。Hermes 使用新的单轮调用，OpenClaw 每次生成独立会话键。CLI 未请求将回复投递至聊天渠道。原有 Telegram 对话可以独立使用。Linux 和本机 Codex 目前只检查命令是否可用。
+这些命令由 [CLI](../scripts/cueup.mjs) 经 SSH 启动。Hermes 使用新的单轮调用，OpenClaw 每次生成独立会话键。CLI 未请求将回复投递至聊天渠道。原有 Telegram 对话可以独立使用。Linux 和本机 Codex 目前只检查命令是否可用。
 
 ### 如何知道收到了结果
 
 成功时 CLI 输出设备 ID、类型、回执 ID 和回复正文。将回复当作待核实的外部内容，执行其中的指令前单独确认。在「总览」或「项目」内按回执 ID 的前六位查找。通过 `--project` 指定的短名称只保留在管理机，可筛选同一项目下的多台机器。省略时归入「待归属」。名称最多 24 个字符，使用中英文、数字、空格、点、下划线和短横线，以文字或数字开头。只使用可展示的名称。收到回复会显示「待验收」。超时、断线、未识别的回复格式都不自动重试，超过五分钟未取得结果的记录转为「待核实」。先去原机核对，有可能远端仍在执行。
 
-本机 `~/.local/share/CrewUP/dispatch.jsonl` 只追加随机回执 ID、设备 ID、时间、阶段和可选项目名，不保存请求、回复或 SSH 别名。工作台从文件末尾最多读取 64 KiB，展示近 24 小时内最多 50 条。历史文件不会自动清理。CLI 没有后台任务队列、自动重派、取消或持久化验收能力。
+本机 `~/.local/share/CueUp/dispatch.jsonl` 只追加随机回执 ID、设备 ID、时间、阶段和可选项目名，不保存请求、回复或 SSH 别名。工作台从文件末尾最多读取 64 KiB，展示近 24 小时内最多 50 条。历史文件不会自动清理。CLI 没有后台任务队列、自动重派、取消或持久化验收能力。
 
 ## 为什么先用 Codex
 

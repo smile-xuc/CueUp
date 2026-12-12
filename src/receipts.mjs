@@ -1,10 +1,10 @@
 import { constants } from 'node:fs'
 import { mkdir, open } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { dataDirectory } from './paths.mjs'
 import { join } from 'node:path'
 import Desk from './model.js'
 
-const directory=join(homedir(),'.local','share','CrewUP')
+const directory=dataDirectory()
 const path=join(directory,'dispatch.jsonl')
 const tailSize=65536
 

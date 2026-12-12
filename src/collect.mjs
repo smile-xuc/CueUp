@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, constants, readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { dataDirectory } from './paths.mjs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import Desk from './model.js'
 import { hermesActivity, windowsActivity, parseActivity } from './activity.mjs'
@@ -14,7 +14,7 @@ export const sshOptions = Object.freeze([
 ])
 export async function loadDevices() {
   try {
-    return JSON.parse(await readFile(join(homedir(),'.local','share','CrewUP','devices.json'),'utf8'))
+    return JSON.parse(await readFile(join(dataDirectory(),'devices.json'),'utf8'))
   } catch(e) {
     if(e.code==='ENOENT')return [{id:'local',name:'这台电脑',profile:'local'}]
     throw e

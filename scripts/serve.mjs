@@ -32,10 +32,11 @@ export async function createDesk(scan, decorate=async db=>db) {
     }
     const authority=host+':'+server.address().port
     if (req.headers.host !== authority) return respond(403)
+    const action=req.headers['x-cueup'] ?? req.headers['x-crewup']
     if (req.method==='GET' && req.url==='/')return respond(200,page,'text/html')
-    if (req.method==='GET' && req.url==='/healthz')return respond(200,'CrewUP')
+    if (req.method==='GET' && req.url==='/healthz')return respond(200,'CueUp')
     if (req.method==='GET' && req.url==='/api/status'){
-      if (req.headers['x-crewup']!=='status' || (req.headers.origin && req.headers.origin!=='http://'+authority)) return respond(403)
+      if (action!=='status' || (req.headers.origin && req.headers.origin!=='http://'+authority)) return respond(403)
       try {
         return respond(200,await status(current),'application/json')
       } catch {return respond(503,'本机回执不可用')}
@@ -43,7 +44,7 @@ export async function createDesk(scan, decorate=async db=>db) {
     if (req.method==='GET' && req.url==='/favicon.ico')return respond(204)
     if (req.url!=='/api/refresh')return respond(404)
     if (req.method!=='POST')return respond(405)
-    if(req.headers.origin!=='http://'+authority || req.headers['x-crewup']!=='refresh' ||
+    if(req.headers.origin!=='http://'+authority || action!=='refresh' ||
        req.headers['transfer-encoding'] || Number(req.headers['content-length']||0)!==0) return respond(403)
     try {
       pending ??= refresh().finally(()=>{pending=undefined})
@@ -59,10 +60,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   try {
     const rows=await loadDevices()
     const server=await createDesk(()=>collect(rows),withReceipts)
-    server.on('error',()=>{console.error('CrewUP 无法监听本机端口 4178。');process.exitCode=1})
-    server.listen(4178,host,()=>console.log('CrewUP 已启动 http://127.0.0.1:4178/'))
+    server.on('error',()=>{console.error('CueUp 无法监听本机端口 4178。');process.exitCode=1})
+    server.listen(4178,host,()=>console.log('CueUp 已启动 http://127.0.0.1:4178/'))
   } catch {
-    console.error('CrewUP 启动失败，请检查私人设备清单与应用文件。')
+    console.error('CueUp 启动失败，请检查私人设备清单与应用文件。')
     process.exitCode=1
   }
 }

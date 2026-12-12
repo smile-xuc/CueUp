@@ -342,7 +342,7 @@
     $('error').hidden=true
     try {
       const response=await fetch('/api/refresh',{
-        method:'POST',headers:{'X-CrewUP':'refresh'},redirect:'error',
+        method:'POST',headers:{'X-CueUp':'refresh'},redirect:'error',
         signal:AbortSignal.timeout(28000)
       })
       if(!response.ok)throw Error('refresh')
@@ -351,7 +351,7 @@
     } catch {
       if(!demo){
         $('error').hidden=false
-        $('error').textContent='刷新未完成，仍显示上次的检查结果。请确认 CrewUP 服务正在运行。'
+        $('error').textContent='刷新未完成，仍显示上次的检查结果。请确认 CueUp 服务正在运行。'
       }
     } finally {button.textContent='刷新设备';button.disabled=false}
   }
@@ -366,7 +366,7 @@
       const previous=snapshot
       syncing=true
       try {
-        const response=await fetch('/api/status',{headers:{'X-CrewUP':'status'},redirect:'error',signal:AbortSignal.timeout(4000)})
+        const response=await fetch('/api/status',{headers:{'X-CueUp':'status'},redirect:'error',signal:AbortSignal.timeout(4000)})
         if(!response.ok)throw Error('status')
         const next=validate(await response.json())
         if(previous!==snapshot || demo || $('refresh').disabled)return

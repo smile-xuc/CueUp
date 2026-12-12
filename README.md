@@ -1,16 +1,18 @@
-# CrewUP
+# CueUp
 
-**一个人，也有一支团队。**
+**One cue. Your whole crew.**
 
-CrewUP 是一个本地优先的个人多机 AI 工作台。你可以从 Codex 把任务交给一台电脑上的 Hermes 或 OpenClaw，也可以在 Telegram 里单独找它们。回到桌前，打开同一个页面，就能看到哪些机器有新活动、定时项目有没有延迟、哪些回复还需要核对。
+一声令下，整个团队协同。
+
+CueUp 是一个本地优先的个人多机 AI 工作台。你可以从 Codex 把任务交给一台电脑上的 Hermes 或 OpenClaw，也可以在 Telegram 里单独找它们。回到桌前，打开同一个页面，就能看到哪些机器有新活动、定时项目有没有延迟、哪些回复还需要核对。
 
 [English](docs/README.en.md) · [快速开始](#快速开始) · [接入设备](#接入设备) · [Codex 派单](docs/dispatch.md) · [观察项目](docs/projects.md) · [可选 AI 网关](docs/gateways.md) · [参考与取舍](docs/references.md) · [产品路线](docs/product.md) · [MIT](LICENSE)
 
-![CrewUP 总览，使用虚构的项目、设备和任务](docs/overview.png)
+![CueUp 总览，使用虚构的项目、设备和任务](docs/overview.png)
 
 ## 当前开发版 · v0.3.0-dev.1
 
-公开稳定版仍是 [v0.2.0](https://github.com/smile-xuc/CrewUP/releases/tag/v0.2.0)。总览、分时图、简报和带项目的回执需要使用当前源码。
+当前项目由 CrewUP 更名为 CueUp。公开稳定版仍是 [v0.2.0](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0)。总览、分时图、简报和带项目的回执需要使用当前源码。
 
 - **工作总览**。一屏看设备、近期活动、定时项目与回执。点击某个来源，查看 24 小时内每 4 小时的调用和失败情况。仅启用分时统计的数据源提供图表。
 
@@ -19,13 +21,13 @@ CrewUP 是一个本地优先的个人多机 AI 工作台。你可以从 Codex �
 - **看项目与交付**。用[只读适配器](docs/projects.md)跟踪多台机器上的定时项目。在演示中筛选「资料同步」，查看各路更新、调用和失败次数。也可离线打开[合成快照](examples/demo.json)。
 - **从 Codex 派单**。管理机 CLI 可把一次任务交给明确授权的 Hermes 或 OpenClaw。回复返回调用端，项目页只显示回执。未能确认项目归属的工作单列。
 
-网页保持只读。一次会话可能跨越多个任务。即使助手报告已完成，也不会自动转成项目验收记录。CrewUP 不接收 Bot 消息或接管已有对话。
+网页保持只读。一次会话可能跨越多个任务。即使助手报告已完成，也不会自动转成项目验收记录。CueUp 不接收 Bot 消息或接管已有对话。
 
 ## 与相关项目的区别
 
-CrewUP 面向已经有多台电脑、独立助手和聊天入口的个人。第一次接入可以只让一台设备返回汇总数字，无需迁移会话或交出 Bot 凭据。下表比较设计重点，不能当作完整功能清单。
+CueUp 面向已经有多台电脑、独立助手和聊天入口的个人。第一次接入可以只让一台设备返回汇总数字，无需迁移会话或交出 Bot 凭据。下表比较设计重点，不能当作完整功能清单。
 
-| 项目 | 我们参考的设计 | CrewUP 的选择 |
+| 项目 | 我们参考的设计 | CueUp 的选择 |
 | --- | --- | --- |
 | [Paperclip](https://docs.paperclip.ing/reference/adapters/overview/) | 用适配器连接不同执行环境，解释运行结果 | 复用设备已有 CLI，观察与单次派单分别授权 |
 | [HAPI](https://github.com/tiann/hapi/blob/main/docs/guide/how-it-works.md) | 用 Hub 和 Runner 支持多端接续会话 | 单机对话继续由原端控制，工作台只显示来源和时间 |
@@ -39,13 +41,13 @@ CrewUP 面向已经有多台电脑、独立助手和聊天入口的个人。第�
 
 ## 快速开始
 
-**只看演示**，从 [v0.2.0 发布页](https://github.com/smile-xuc/CrewUP/releases/tag/v0.2.0) 下载 `CrewUP-demo.html`，用浏览器打开。也可以从源码构建。
+**只看演示**，从 [v0.2.0 发布页](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) 下载原名为 `CrewUP-demo.html` 的历史版本。要查看新版 CueUp 界面，请从源码构建。
 
 **在本机运行**，需要 Node.js 20 或更新版本，无需安装第三方依赖。运行测试另需 Python 3 及其标准库 sqlite3。请把代码放在只有你能修改的可信目录。
 
 ```sh
-git clone https://github.com/smile-xuc/CrewUP.git
-cd CrewUP
+git clone https://github.com/smile-xuc/CueUp.git
+cd CueUp
 npm test
 npm start
 ```
@@ -54,9 +56,9 @@ npm start
 
 ## 接入设备
 
-远程检查需要一台装有 `/usr/bin/ssh` 的 macOS 或 Linux 管理机。请先自行确认普通 SSH 已能非交互登录受信任的目标。CrewUP 不创建账号、不分发密钥、不跳过主机身份检查。
+远程检查需要一台装有 `/usr/bin/ssh` 的 macOS 或 Linux 管理机。请先自行确认普通 SSH 已能非交互登录受信任的目标。CueUp 不创建账号、不分发密钥、不跳过主机身份检查。
 
-将下列示例按需精简，保存到管理机用户目录下的 `~/.local/share/CrewUP/devices.json`。请用已有 SSH 别名替换示例中的名称，然后重新启动服务。
+将下列示例按需精简，保存到管理机用户目录下的 `~/.local/share/CueUp/devices.json`。仅存在旧目录 `~/.local/share/CrewUP/` 时，程序会沿用该目录里的设备清单和派单回执。两个目录都存在时优先使用 CueUp，不合并历史。请用已有 SSH 别名替换示例中的名称，然后重新启动服务。
 
 ```json
 [
@@ -85,13 +87,13 @@ npm start
 
 ## 从 Codex 分发任务
 
-项目内置 [CrewUP 技能](.agents/skills/crewup/SKILL.md)。让 Codex 先从可信的管理机副本中查看简报，需要新数据时再刷新。可独立检查目标机的命令参数，随后预览带项目名的派单。
+项目内置 [CueUp 技能](.agents/skills/cueup/SKILL.md)。让 Codex 先从可信的管理机副本中查看简报，需要新数据时再刷新。可独立检查目标机的命令参数，随后预览带项目名的派单。
 
 ```sh
-node scripts/crew.mjs brief
-node scripts/crew.mjs refresh
-node scripts/crew.mjs check research
-node scripts/crew.mjs plan research --project 周报
+node scripts/cueup.mjs brief
+node scripts/cueup.mjs refresh
+node scripts/cueup.mjs check research
+node scripts/cueup.mjs plan research --project 周报
 ```
 
 以上命令不调用模型。派单默认关闭。确需执行时，在对应设备上配置 `"dispatch": true`，并在单次调用中明确确认。任务通过标准输入送达目标机，助手仍使用原有工具和权限。网页可见时每 5 秒同步本机缓存和回执，无需额外 SSH 检查。派单可能产生模型费用，超时请先核对原机。

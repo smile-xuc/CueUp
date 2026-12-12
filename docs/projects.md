@@ -6,7 +6,7 @@
 
 ## 接入自己的数据
 
-在可信私人副本根目录创建 `monitor.local.mjs`。下面的例子从管理机用户目录读取聚合数字。先启动已有的采集程序，让它把 JSON 更新到 `~/.local/share/CrewUP/feed.json`。设备 ID 应与私人清单一致。关闭普通前台服务后运行 `node monitor.local.mjs`，打开 [项目页](http://127.0.0.1:4178/#projects)。
+在可信私人副本根目录创建 `monitor.local.mjs`。下面的例子从管理机用户目录读取聚合数字。先启动已有的采集程序，让它把 JSON 更新到 `~/.local/share/CueUp/feed.json`。设备 ID 应与私人清单一致。关闭普通前台服务后运行 `node monitor.local.mjs`，打开 [项目页](http://127.0.0.1:4178/#projects)。
 
 ```js
 import { readFile } from 'node:fs/promises'
@@ -21,7 +21,7 @@ const rows = await loadDevices()
 const definitions = [{
   id: 'feed', project: '资料同步', title: '订阅源同步', device: 'research',
   evidence: '输入为上游更新时间，结束为解析程序返回时间。',
-  read: async () => JSON.parse(await readFile(join(homedir(), '.local/share/CrewUP/feed.json'), 'utf8'))
+  read: async () => JSON.parse(await readFile(join(homedir(), '.local/share/CueUp/feed.json'), 'utf8'))
 }]
 const server = await createDesk(async () =>
   withProjects(await collect(rows), definitions), withReceipts)
