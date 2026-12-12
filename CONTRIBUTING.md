@@ -5,4 +5,4 @@
 3. 测试使用合成数据。运行 `npm test` 和 `npm run build`。界面变更请验证桌面与窄屏，并分别检查示例和真实数据的标注。
 4. 提交前检查差异，排除私人配置、日志、真实报告、账号与密钥。
 
-Contributions are welcome. Explain the use case, add tests with synthetic data and run both commands above. Keep adapters read-only, bounded and explicit about what each signal proves.
+Contributions are welcome. Explain the use case, add tests with synthetic data and run both commands above. Keep dashboard adapters read-only, bounded and explicit about what each signal proves. Test dispatch separately with simulated responses.

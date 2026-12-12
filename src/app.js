@@ -1,22 +1,25 @@
 ;(() => {
   'use strict'
   const $ = id => document.getElementById(id)
-  const { validate, summary, filter, state, source, check } = window.Desk
+  const { validate, summary, filter, state, source, check, channels, signals, activityRows } = window.Desk
   const data = JSON.parse($('data').textContent)
   const live = data.live === true && location.protocol === 'http:'
   $('pick').hidden = live
   $('snap').textContent = live ? '我的设备' : '本地快照'
   let snapshot = data.snapshot && validate(data.snapshot)
-  let demo = !snapshot, tab = demo ? 'projects' : 'devices', selected = '', project = ''
+  const firstTab = db => db?.devices.some(d=>d.activity!==undefined) ? 'activity' : 'devices'
+  let demo = !snapshot, tab = demo ? 'projects' : firstTab(snapshot), selected = '', project = '', channel = ''
+  if (live && ['#projects','#devices','#activity'].includes(location.hash)) tab=location.hash.slice(1)
   const sample = validate(data.sample)
   const evidence = {
     process: '采集时看到了助手进程，未验证它是否正在执行任务。',
-    listener: '采集时本机 Gateway 端口在监听，未进行身份验证或会话查询。',
+    listener: '采集时本机 Gateway 端口在监听。活动汇总单独检查。',
     cli: '采集时找到了可执行的命令，未向模型发送请求。',
     unknown: '此次没有可用的运行时证据。'
   }
   const links = { local: '本机', reachable: '可连接', unknown: '未确认' }
   const nameOf = d => d.name + ' · ' + d.runtime
+  const time = iso => new Date(iso).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
   function node(tag, cls, label) {
     const n = document.createElement(tag)
     if (cls) n.className = cls
@@ -58,6 +61,16 @@
       pair('操作系统',d.os),pair('助手',d.runtime),pair('检查结果',check[d.check]))
     if (d.sessions24h !== undefined) el.append(pair('24h 新会话',String(d.sessions24h)))
     el.append(node('p','explain',evidence[d.check]))
+    if(d.activity===null)el.append(node('p','warning','活动读取失败，目前没有可用记录。'))
+    if(d.activity){
+      el.append(node('div','kicker',d.activity.stale?'上次活动 · 已过期':'近 24 小时有活动的会话'))
+      if(!d.activity.groups.length)el.append(node('small','','未发现会话更新'))
+      for(const g of d.activity.groups){
+        const b=node('button','jump',channels[g.channel]+' · '+g.count+' 个会话 →')
+        b.onclick=()=>{tab='activity';channel='';selected=d.id+':'+g.channel;render()}
+        el.append(b)
+      }
+    }
     if (matches.length) {
       el.append(node('div','kicker','关联工作'))
       matches.forEach(r=>{
@@ -67,30 +80,109 @@
       })
     } else el.append(node('small','','未提供任务记录，无法判断是否空闲。'))
   }
+  function renderActivity(db) {
+    const list=$('list'), detail=$('detail')
+    const enabled=db.devices.filter(d=>d.activity!==undefined)
+    const missing=enabled.filter(d=>!d.activity || d.activity.stale)
+    const partial=enabled.filter(d=>d.activity?.limited && !d.activity.stale)
+    const all=activityRows(db)
+    const rows=activityRows(db,channel)
+    const current=rows.filter(r=>!r.device.activity.stale)
+    const count=current.reduce((n,r)=>n+r.count,0)
+    const available=enabled.length-missing.length
+    $('heading').textContent='最近活动'
+    $('caption').textContent=enabled.length?'近 24 小时 · '+enabled.length+' 台设备开启采集，'+available+' 台已更新。':'在私人设备清单中为 Hermes 或 OpenClaw 开启活动采集。'
+    $('count').replaceChildren(node('strong','',available ? String(count)+(partial.length?'+':'') : '—'),node('span','',channel?channels[channel]+' 活动会话':'有更新的会话'))
+    const choices=Object.keys(channels).filter(c=>c===channel||all.some(a=>a.channel===c))
+    $('channel').replaceChildren(new Option('全部入口',''),...choices.map(c=>new Option(channels[c],c)))
+    $('channel').value=channel
+    $('channel').hidden=!choices.length
+    const details=[]
+    if(missing.length)details.push(missing.map(d=>d.name).join('、')+' 未更新，旧记录未计入合计。')
+    if(partial.length)details.push('部分设备只统计了最近 100 条记录。')
+    $('notice').textContent=details.join(' ')
+    $('notice').hidden=!details.length
+    if (!rows.length) {
+      const message=!enabled.length?'尚未启用活动采集':available?'当前范围没有会话更新':'暂时无法读取活动'
+      list.append(node('h2','blank',message),node('p','empty',channel?'切换至全部入口查看其他记录。':'此处只统计已开启活动采集的设备。'))
+      detail.append(node('h2','','关于活动'),node('p','explain','会话更新不代表正在执行任务。设备状态和项目交付分别显示在对应页面。'))
+      return
+    }
+    const active=rows.find(r=>r.id===selected)||rows[0]
+    selected=active.id
+    for(const row of rows){
+      const d=row.device
+      const exceptional=['failed','running','aborted'].includes(row.signal) && !d.activity.stale
+      const label=channels[row.channel]+' · '+d.runtime+(exceptional?' · '+row.count+' 个会话':'')
+      const tag=d.activity.stale ? pill('已过期','unknown') : exceptional ?
+        pill(signals[row.signal],row.signal) : pill(row.count+' 个会话',row.channel==='telegram'?'running':'quiet')
+      list.append(buttonRow(row.id,d.name,label,time(row.lastAt),tag,icon(d.os)))
+    }
+    const d=active.device
+    detail.append(node('div','kicker',d.activity.stale?'上次记录 · 已过期':'最近一条记录 · 仅观察'),
+      node('h2','',channels[active.channel]+' · '+d.name),
+      pair('最近更新',time(active.lastAt)),pair('记录状态',signals[active.signal]),pair('该入口的会话数',String(active.count)),
+      pair('采集时间',time(d.activity.asOf)))
+    const origin=active.channel==='telegram'?'仍在原 Telegram 对话中控制。':''
+    const scope=d.runtime==='Hermes'?'会话可能跨多轮对话，未结束不代表忙碌。':'助手记录的状态不能代替交付验收。'
+    detail.append(node('p','explain',origin+scope),node('small','','仅汇总数量、时间和状态，不显示正文、用户或会话标识。'))
+    const jump=node('button','jump','查看设备 →')
+    jump.onclick=()=>{tab='devices';selected=d.id;render()}
+    detail.append(jump)
+  }
   function detailRun(r,d) {
     const el = $('detail')
     el.append(node('div','kicker','工作详情'),node('h2','',r.title),
       pair('项目',r.project ?? '待归属'),pair('发起入口',source[r.source]),pair('进度',state[r.state]),
       node('p','explain',r.evidence || '暂未收到交付证据。'),
       node('small','',r.source==='telegram'?'单机直控，请在原 Telegram 对话继续。':'本页仅查看记录，不会发起操作。'))
-    const b = node('button','jump',nameOf(d)+'  →')
+    if (r.source==='monitor'){
+      const m=r.metrics
+      el.replaceChildren(node('div','kicker',r.project+' · '+d.name),node('h2','',r.title))
+      if(r.state==='stale')el.append(node('p','warning','数据已过期，下面是上次的记录。'))
+      if(!m)el.append(node('p','warning','本次未收到项目数据。'))
+      else el.append(pair('近 '+m.windowMinutes+' 分钟有更新',m.fresh+' / '+m.total),
+        pair('最近输入',m.lastInputAt?time(m.lastInputAt):'暂无'),
+        pair('最近一次结束',m.lastFinishedAt?time(m.lastFinishedAt):'暂无'),
+        pair('24h 调用记录',String(m.calls24h)),pair('其中失败',String(m.failed24h)),
+        pair('采集时间',time(m.asOf)))
+      if(r.evidence)el.append(node('p','explain',r.evidence))
+    }
+    const b = node('button','jump',(r.source==='monitor'?d.name:nameOf(d))+'  →')
     b.onclick=()=>{tab='devices';selected=d.id;render()}
     el.append(b)
   }
+  function checkAge(){
+    $('age').hidden=!live || demo || Date.now()-Date.parse(snapshot.capturedAt)<=300000
+  }
   function render() {
+    checkAge()
     const db = demo ? sample : snapshot
+    if (project!=='' && !db.runs.some(r=>r.project===project)) project=''
     const stats = summary(db, filter(db,'', project)), hardware = tab==='devices'
     $('snap').disabled=!snapshot
-    for (const [id,on] of Object.entries({demo,snap:!demo,devices:hardware,projects:!hardware})) $(id).setAttribute('aria-pressed',String(on))
+    for (const [id,on] of Object.entries({demo,snap:!demo,devices:hardware,projects:tab==='projects',activity:tab==='activity'})) $(id).setAttribute('aria-pressed',String(on))
     $('refresh').hidden=!live||demo
+    $('timer').hidden=!live||demo
+    $('notice').hidden=true
+    $('channel').hidden=true
     $('mode').textContent=demo?'演示数据  /  虚构设备与任务':live?'我的设备  /  只读检查':'本地快照  /  采集时状态'
     $('heading').textContent=hardware?'设备概览':'项目进展'
     $('caption').textContent=hardware?'查看每台电脑的连接情况和助手状态。':db.runs.length?'沿着同一个项目，查看不同设备上的工作与交付。':'这份快照只包含设备检查结果。'
-    $('date').textContent=demo?'示例内容，与实际设备无关':'采集于 '+new Date(db.capturedAt).toLocaleString('zh-CN',{hour12:false})+(live?' · 手动刷新':' · 离线报告')
+    if(tab==='projects'){
+      const runs=filter(db,'',project)
+      const metrics=runs.filter(r=>r.metrics && r.state!=='stale').map(r=>r.metrics)
+      if(metrics.length && runs.every(r=>r.source==='monitor' && r.project===runs[0].project)){
+        const sum=k=>metrics.reduce((n,m)=>n+m[k],0)
+        const coverage=metrics.length<runs.length?' · 部分数据缺失':''
+        $('caption').textContent=runs[0].project+' · '+sum('fresh')+' / '+sum('total')+' 路有更新 · 24h 共 '+sum('calls24h')+' 条调用，'+sum('failed24h')+' 条失败'+coverage
+      }
+    }
+    $('date').textContent=demo?'示例内容，与实际设备无关':'采集于 '+new Date(db.capturedAt).toLocaleString('zh-CN',{hour12:false})+(live?($('auto').checked?' · 页面可见时每分钟刷新':' · 手动刷新'):' · 离线报告')
     $('count').replaceChildren()
     if (hardware || db.runs.length) $('count').append(node('strong','',hardware?stats.reached+' / '+db.devices.length:String(stats.pending)),node('span','',hardware?'采集时可达':'需关注的记录'))
     const scope=$('scope')
-    scope.hidden=hardware||!db.runs.length
+    scope.hidden=tab!=='projects'||!db.runs.length
     const choices = ['', ...stats.projects]
     if (db.runs.some(r=>r.project===null)) choices.push(null)
     scope.replaceChildren(...choices.map((v,i)=>new Option(i?(v??'待归属'):'全部项目',String(i))))
@@ -98,9 +190,10 @@
     scope.onchange=()=> {project=choices[Number(scope.value)];selected='';render()}
     const list=$('list'),detail=$('detail')
     list.replaceChildren();detail.replaceChildren()
+    if(tab==='activity')return renderActivity(db)
     const entries = hardware ? db.devices : filter(db,'',project)
     if (!entries.length) {
-      list.append(node('h2','blank','还没有项目记录'),node('p','empty',live?'当前只采集设备状态。切换到演示数据可以查看跨设备任务。':'导入带项目和运行记录的快照，或切换到演示数据体验项目视图。'))
+      list.append(node('h2','blank','还没有项目记录'),node('p','empty',live?'助手活动不会自动归入项目。切换到演示数据可以查看跨设备任务。':'导入带项目和运行记录的快照，或切换到演示数据体验项目视图。'))
       detail.append(node('h2','','如何归属项目'),node('p','explain','任务需要明确的项目标识。无法确认归属的会话会单独列出。'))
       return
     }
@@ -111,14 +204,19 @@
       entries.forEach(d=>list.append(buttonRow(d.id,d.name,d.os+' · '+d.runtime,check[d.check],pill(links[d.link],d.link),icon(d.os))))
       detailDevice(active,db)
     } else {
-      entries.forEach(r=>list.append(buttonRow(r.id,r.title,(r.project??'待归属')+' · '+findDevice(r).name,source[r.source],pill(state[r.state],r.state),icon(findDevice(r).os))))
+      entries.forEach(r=>{
+        const col=r.metrics && r.state!=='stale' ? r.metrics.fresh+' / '+r.metrics.total+' 更新' : source[r.source]
+        list.append(buttonRow(r.id,r.title,(r.project??'待归属')+' · '+findDevice(r).name,col,pill(state[r.state],r.state),icon(findDevice(r).os)))
+      })
       detailRun(active,findDevice(active))
     }
   }
   function switchMode(value) {
-    demo=value;tab=demo?'projects':'devices';project='';selected='';$('error').hidden=true;render()
+    demo=value;tab=demo?'projects':firstTab(snapshot);project='';channel='';selected='';$('error').hidden=true;render()
   }
   $('devices').onclick=()=>{tab='devices';selected='';render()}
+  $('activity').onclick=()=>{tab='activity';selected='';channel='';render()}
+  $('channel').onchange=()=>{channel=$('channel').value;selected='';render()}
   $('projects').onclick=()=>{tab='projects';selected='';render()}
   $('demo').onclick=()=>switchMode(true)
   $('snap').onclick=()=>switchMode(false)
@@ -131,7 +229,7 @@
     try {
       const response=await fetch('/api/refresh',{
         method:'POST',headers:{'X-CrewUP':'refresh'},redirect:'error',
-        signal:AbortSignal.timeout(18000)
+        signal:AbortSignal.timeout(28000)
       })
       if(!response.ok)throw Error('refresh')
       snapshot=validate(await response.json())
@@ -142,6 +240,21 @@
         $('error').textContent='刷新未完成，仍显示上次的检查结果。请确认 CrewUP 服务正在运行。'
       }
     } finally {button.textContent='刷新设备';button.disabled=false}
+  }
+  if(live){
+    window.addEventListener('hashchange',()=>{
+      const target=location.hash.slice(1)
+      if(!demo && ['projects','devices','activity'].includes(target)) $(target).click()
+    })
+    setInterval(checkAge,60000)
+    let timer
+    $('auto').onchange=()=>{
+      clearInterval(timer)
+      if($('auto').checked)timer=setInterval(()=>{
+        if(!document.hidden && !demo)$('refresh').click()
+      },60000)
+      render()
+    }
   }
   $('pick').onclick=()=>$('file').click()
   $('file').onchange=async event=>{

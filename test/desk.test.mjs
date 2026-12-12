@@ -9,7 +9,7 @@ function fixture(){
   return JSON.parse(readFileSync(new URL('../examples/demo.json',import.meta.url),'utf8'))
 }
 test('设备可达数、项目和待关注工作独立统计',()=>{
-  assert.deepEqual(Desk.summary(Desk.validate(fixture())),{reached:4,projects:['新版本验收','行业周报'],pending:3})
+  assert.deepEqual(Desk.summary(Desk.validate(fixture())),{reached:4,projects:['新版本验收','行业周报','资料同步'],pending:4})
 })
 test('同一项目能关联多种操作系统的任务，待处理数随筛选变化',()=>{
   const db=fixture()
@@ -25,7 +25,7 @@ test('没有运行记录时不自动产生模拟任务',async()=>{
   const page=await report(db)
   const seed=JSON.parse(page.split('id="data" type="application/json">')[1].split('</script>')[0])
   assert.deepEqual(seed.snapshot.runs,[])
-  assert.equal(seed.sample.runs.length,5)
+  assert.equal(seed.sample.runs.length,7)
 })
 test('不接收重复设备、重复运行或孤立运行',()=>{
   for(const change of [x=>x.devices.push(x.devices[0]),x=>x.runs.push(x.runs[0]),x=>x.runs[0].device='elsewhere']){

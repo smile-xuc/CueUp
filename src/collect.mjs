@@ -1,10 +1,25 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { access, constants } from 'node:fs/promises'
+import { access, constants, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import Desk from './model.js'
+import { hermesActivity, windowsActivity, parseActivity } from './activity.mjs'
 
 const run = promisify(execFile)
+export const sshOptions = Object.freeze([
+  '-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','UpdateHostKeys=no',
+  '-o','ForwardAgent=no','-o','ForwardX11=no','-o','ClearAllForwardings=yes',
+  '-o','ControlMaster=no','-o','ControlPath=none','-o','ConnectTimeout=5','--'
+])
+export async function loadDevices() {
+  try {
+    return JSON.parse(await readFile(join(homedir(),'.local','share','CrewUP','devices.json'),'utf8'))
+  } catch(e) {
+    if(e.code==='ENOENT')return [{id:'local',name:'这台电脑',profile:'local'}]
+    throw e
+  }
+}
 const profiles = {
   local: { os: ({ darwin:'macOS', linux:'Linux', win32:'Windows' })[process.platform] || 'Local', runtime:'Codex' },
   hermes: { os:'macOS', runtime:'Hermes' },
@@ -26,7 +41,11 @@ export function inventory(rows) {
   if (!Array.isArray(rows) || !rows.length || rows.length > 12) throw Error('设备数需为 1 到 12')
   const devices = rows.map(row => {
     if (!row || typeof row.profile !== 'string' || !Object.hasOwn(profiles, row.profile) ||
-      !Object.keys(row).every(k=>['id','name','profile','alias'].includes(k))) throw Error('无效的设备配置')
+      !Object.keys(row).every(k=>['id','name','profile','alias','observe','dispatch'].includes(k))) throw Error('无效的设备配置')
+    if (row.dispatch !== undefined && (typeof row.dispatch !== 'boolean' ||
+      !['hermes','openclaw'].includes(row.profile))) throw Error('仅 Hermes 与 OpenClaw 可选择单次派单')
+    if (row.observe !== undefined && (typeof row.observe !== 'boolean' ||
+      !['hermes','openclaw'].includes(row.profile))) throw Error('仅 Hermes 与 OpenClaw 可选择活动采集')
     const {id, name, profile, alias} = row
     if (profile === 'local' ? alias !== undefined :
       (typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/.test(alias))) throw Error('请使用现有的 SSH 别名')
@@ -36,7 +55,7 @@ export function inventory(rows) {
   return devices
 }
 
-async function checkDevice({profile,alias}) {
+async function checkDevice({profile,alias,observe}) {
   if (profile === 'local') {
     for (const dir of (process.env.PATH || '').split(delimiter).filter(p=>isAbsolute(p))) {
       try {
@@ -46,12 +65,11 @@ async function checkDevice({profile,alias}) {
     }
     return 'crew:unknown'
   }
-  const {stdout} = await run('/usr/bin/ssh',[
-    '-nT', '-o','BatchMode=yes', '-o','StrictHostKeyChecking=yes', '-o','UpdateHostKeys=no',
-    '-o','ForwardAgent=no', '-o','ForwardX11=no', '-o','ClearAllForwardings=yes',
-    '-o','ControlMaster=no','-o','ControlPath=none','-o','ConnectTimeout=5',
-    '--',alias,checks[profile]
-  ],{encoding:'utf8', timeout:12000, maxBuffer:8192, killSignal:'SIGKILL'})
+  let command = checks[profile]
+  if (observe && profile==='hermes') command+='\n'+hermesActivity
+  if (observe && profile==='openclaw') command=command.slice(0,-1)+'; '+windowsActivity+'"'
+  const {stdout} = await run('/usr/bin/ssh',['-n',...sshOptions,alias,command],
+    {encoding:'utf8', timeout:observe?22000:12000, maxBuffer:8192, killSignal:'SIGKILL'})
   return stdout
 }
 
@@ -69,8 +87,9 @@ export async function collect(rows, probe = checkDevice) {
       if (row.profile==='hermes' && marker >= 0 && /^\d{1,9}$/.test(lines[marker+1]||'')) {
         result.sessions24h=Number(lines[marker+1])
       }
+      if (row.observe) result.activity=parseActivity(lines,row.profile,new Date().toISOString())
       return result
-    } catch { return device }
+    } catch { return row.observe ? {...device,activity:null} : device }
   }))
   return Desk.validate({schema:1,capturedAt:new Date().toISOString(),devices,runs:[]})
 }

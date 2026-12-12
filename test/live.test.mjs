@@ -51,6 +51,12 @@ test('刷新只接受同源的固定请求，不能指定主机或传入操作',
   assert.match(page,/CrewUP/)
   assert.doesNotMatch(page,/office-mac|pc-test/)
   const endpoint=base+'/api/refresh'
+  const status=base+'/api/status'
+  assert.equal((await fetch(status)).status,403)
+  assert.equal((await fetch(status,{headers:{'X-CrewUP':'status',Origin:'https://example.org'}})).status,403)
+  const cached=await fetch(status,{headers:{'X-CrewUP':'status'}})
+  assert.equal((await cached.json()).devices[1].sessions24h,1)
+  assert.equal((await fetch(base+'/api/send',post(base))).status,404)
   assert.equal((await fetch(endpoint)).status,405)
   assert.equal((await fetch(endpoint,post('https://another.invalid'))).status,403)
   assert.equal((await fetch(endpoint,{...post(base),body:'{}'})).status,403)

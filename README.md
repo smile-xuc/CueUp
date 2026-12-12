@@ -2,25 +2,42 @@
 
 **一个人，也有一支团队。**
 
-一张本地工作台，汇集不同电脑和 AI 助手的工作。你可以从设备看它承担的任务，也可以沿着项目找到执行设备、原始入口和交付依据。
+CrewUP 是一个本地优先的个人多机 AI 工作台。你可以从 Codex 把任务交给一台电脑上的 Hermes 或 OpenClaw，也可以在 Telegram 里单独找它们。回到桌前，打开同一个页面，就能看到哪些机器有新活动、定时项目有没有延迟、哪些回复还需要核对。
 
-[English](docs/README.en.md) · [快速开始](#快速开始) · [接入设备](#接入设备) · [可选 AI 网关](docs/gateways.md) · [产品路线](docs/product.md) · [MIT](LICENSE)
+[English](docs/README.en.md) · [快速开始](#快速开始) · [接入设备](#接入设备) · [Codex 派单](docs/dispatch.md) · [观察项目](docs/projects.md) · [可选 AI 网关](docs/gateways.md) · [参考与取舍](docs/references.md) · [产品路线](docs/product.md) · [MIT](LICENSE)
 
-![CrewUP 演示数据中的项目进展和工作详情](docs/preview.png)
+![CrewUP 最近活动，演示数据按设备和入口分组](docs/activity.png)
 
-## v0.1.0 可以做什么
+## v0.2.0 可以做什么
 
-- **看设备**。从本机主动检查授权的 macOS、Windows 和 Linux 设备。连接结果、助手进程、端口和命令可用性分开显示。
-- **看交付**。从脱敏 JSON 快照导入项目和执行记录。桌面、手机、本机和 Telegram 的任务都可以标注来源。项目未知时保留「待归属」。
-- **离线分享**。把一份经审核的快照生成单文件报告。演示版内置虚构记录，不需要账号、云服务、模型或 API Key。
+- **看最近活动**。按设备和入口汇总近 24 小时有更新的会话。筛选 Telegram、定时任务或终端，查看每组最近一条记录的时间和状态。
+- **看设备**。检查已授权的 macOS、Windows 和 Linux 设备。连接结果、助手进程、端口和命令可用性分别显示。设备失联时标明过期并从合计中排除。
+- **看项目与交付**。用[只读适配器](docs/projects.md)跟踪多台机器上的定时项目。在演示中筛选「资料同步」，查看各路更新、调用和失败次数。也可离线打开[合成快照](examples/demo.json)。
+- **从 Codex 派单**。管理机 CLI 可把一次任务交给明确授权的 Hermes 或 OpenClaw。回复返回调用端，项目页只显示回执。未能确认项目归属的工作单列。
 
-首版只读。实时设备检查通过手动刷新触发。项目记录来自导入或示例，尚未自动订阅助手的执行事件。不会接收 Telegram 消息、代替你操作设备或下发任务。
+网页保持只读。一次会话可能跨越多个任务。即使助手报告已完成，也不会自动转成项目验收记录。CrewUP 不接收 Bot 消息或接管已有对话。
+
+## 与相关项目的区别
+
+CrewUP 面向已经有多台电脑、独立助手和聊天入口的个人。第一次接入可以只让一台设备返回汇总数字，无需迁移会话或交出 Bot 凭据。下表比较设计重点，不能当作完整功能清单。
+
+| 项目 | 我们参考的设计 | CrewUP v0.2 的选择 |
+| --- | --- | --- |
+| [Paperclip](https://docs.paperclip.ing/reference/adapters/overview/) | 用适配器连接不同执行环境，解释运行结果 | 复用设备已有 CLI，观察与单次派单分别授权 |
+| [HAPI](https://github.com/tiann/hapi/blob/main/docs/guide/how-it-works.md) | 用 Hub 和 Runner 支持多端接续会话 | 单机对话继续由原端控制，工作台只显示来源和时间 |
+| [Mission Control](https://github.com/builderz-labs/mission-control) | 集中派单、检查失败、追踪运行成本 | 只留本机回执与聚合指标。收到回复后由人验收 |
+| [DeepSeek Harness](https://www.deepseek.com/harness/zh/) | 通过插件组合会话、工具和存储 | 采用小型统一数据结构，保留独立运行时，不依赖 DSH 内核 |
+| [Hermes Agent](https://hermesagent.com/docs/user-guide/features/hooks) | 按会话、轮次与工具调用区分事件 | 只读本机数据库，覆盖旧会话的新消息，未结束的会话显示进度未知 |
+| [OpenClaw](https://docs.openclaw.ai/gateway/protocol/rpc-session-control) | 会话列表、变更通知与控制权限分开 | 调用已安装客户端的只读列表命令，保留 Gateway 原有监听设置 |
+| [RunDiffusion Agents](https://github.com/rundiffusion/RunDiffusion-Agents) | 用声明式配置管理多个运行时 | 只维护个人设备清单和能力开关，沿用现有桌面与登录环境 |
+
+[设计取舍与下一轮验证](docs/references.md) 记录了哪些能力可以复用、哪些还需要真机验证。
 
 ## 快速开始
 
-**只看演示**，从 [v0.1.0 发布页](https://github.com/smile-xuc/CrewUP/releases/tag/v0.1.0) 下载 `CrewUP-demo.html`，用浏览器打开。也可以从源码构建。
+**只看演示**，从 [v0.2.0 发布页](https://github.com/smile-xuc/CrewUP/releases/tag/v0.2.0) 下载 `CrewUP-demo.html`，用浏览器打开。也可以从源码构建。
 
-**在本机运行**，需要 Node.js 20 或更新版本，无需安装第三方依赖。请把代码放在只有你能修改的可信目录。
+**在本机运行**，需要 Node.js 20 或更新版本，无需安装第三方依赖。运行测试另需 Python 3 及其标准库 sqlite3。请把代码放在只有你能修改的可信目录。
 
 ```sh
 git clone https://github.com/smile-xuc/CrewUP.git
@@ -40,8 +57,8 @@ npm start
 ```json
 [
   {"id":"desk","name":"我的电脑","profile":"local"},
-  {"id":"research","name":"研究助手","profile":"hermes","alias":"research-mac"},
-  {"id":"test","name":"测试电脑","profile":"openclaw","alias":"test-pc"},
+  {"id":"research","name":"研究助手","profile":"hermes","alias":"research-mac","observe":true},
+  {"id":"test","name":"测试电脑","profile":"openclaw","alias":"test-pc","observe":true},
   {"id":"build","name":"构建机","profile":"linux","alias":"build-linux"}
 ]
 ```
@@ -53,7 +70,28 @@ npm start
 | openclaw | Windows | 默认的本机回环端口 18789 是否在监听 |
 | linux | Linux | 能否通过 mise 或 PATH 找到 Codex 命令 |
 
-启动和手动刷新时才检查，读取结果保留在内存。每台机器的检查独立超时。会话数不代表任务数，端口监听也无法证明认证或模型调用成功。只有已授权的设备别名会被使用，单个清单最多 12 项。
+### 选择活动范围
+
+`observe` 对 Hermes 和 OpenClaw 可用，默认关闭。上面的两个示例主动开启。旧版清单仍然可用。没有选中的设备继续执行原有检查。
+
+- **Hermes** 使用本机 SQLite 只读查询，按会话的开始、最新消息和结束时间取最近值。长会话昨天建立、今天继续使用，也会被计入。原有「24h 新会话」只看开始时间，两个数字可能不同。
+- **OpenClaw** 在 Windows 本机调用 [sessions CLI](https://docs.openclaw.ai/cli/sessions)，覆盖所有已配置助手，最多统计近 24 小时的 100 条结果。超限时显示下限。来源无法识别会归入「其他入口」。
+- **刷新** 启动时检查一次，之后可手动刷新或勾选每分钟刷新。自动刷新默认关闭，在演示模式和页面不可见时暂停。若某台机器读取失败，展示该服务进程上一次的成功记录和采集时间，恢复后用新快照替换。
+- **隐私** 活动在设备上汇总。只返回入口类别、条数、最近时间和归一化状态。没有聊天内容、会话标识和工具参数。活动快照只在运行进程与页面内存中使用。单个清单最多 12 台设备。
+
+## 从 Codex 分发任务
+
+让 Codex 在可信的管理机副本中先读取快照，按需刷新，再预览目标。
+
+```sh
+node scripts/crew.mjs status
+node scripts/crew.mjs refresh
+node scripts/crew.mjs plan research
+```
+
+以上命令不调用模型。派单默认关闭。确需执行时，在对应设备上配置 `"dispatch": true`，并在单次调用中明确确认。任务通过标准输入送达目标机，助手仍使用原有工具和权限。刷新「项目」查看回执。派单可能产生模型费用，超时请先核对原机。
+
+[调用 Hermes 与 OpenClaw 的完整示例](docs/dispatch.md) · [接入已有项目](docs/projects.md) · [采集与派单边界](SECURITY.md)
 
 ## 离线使用
 

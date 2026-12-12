@@ -1,8 +1,43 @@
 (function (root) {
   'use strict'
-  const state = Object.freeze({ running: '执行中', waiting: '待处理', review: '待验收', accepted: '已验收', unknown: '待核实' })
-  const source = Object.freeze({ desk: '工作台', telegram: 'Telegram', local: '本机', app: '手机 App' })
+  const state = Object.freeze({ running: '执行中', waiting: '待处理', review: '待验收', accepted: '已验收', unknown: '待核实',
+    current: '已更新', delayed: '有延迟', errors: '有失败', stale: '已过期' })
+  const source = Object.freeze({ desk: '工作台', telegram: 'Telegram', local: '本机', app: '手机 App', monitor: '定时项目' })
   const check = Object.freeze({ process: '进程存在', listener: '端口监听', cli: '命令可用', unknown: '未核实' })
+  const channels = Object.freeze({telegram:'Telegram', cron:'定时任务', terminal:'终端', api:'API', other:'其他入口'})
+  const signals = Object.freeze({closed:'会话已结束',running:'报告运行中',done:'报告已完成',failed:'报告失败',aborted:'报告中断',unknown:'进度未知'})
+  const stamp=s=>typeof s==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(s) && Number.isFinite(Date.parse(s))
+  function monitorState(m){
+    if (m===null) return 'unknown'
+    fields(m,['asOf','fresh','total','windowMinutes','lastInputAt','lastFinishedAt','calls24h','failed24h'])
+    const counter=x=>Number.isSafeInteger(x) && x>=0 && x<1e9
+    expect(stamp(m.asOf) && [m.total,m.fresh,m.windowMinutes,m.calls24h,m.failed24h].every(counter) &&
+      m.total>0 && m.fresh<=m.total && m.failed24h<=m.calls24h && m.windowMinutes>0 && m.windowMinutes<=10080 &&
+      [m.lastInputAt,m.lastFinishedAt].every(v=>v===null || (stamp(v) && Date.parse(v)<=Date.parse(m.asOf)+30000)) &&
+      (!m.fresh || (m.lastInputAt && Date.parse(m.asOf)-Date.parse(m.lastInputAt)<=m.windowMinutes*60000)),
+      '项目指标无效')
+    return m.fresh<m.total ? 'delayed' : m.failed24h ? 'errors' : 'current'
+  }
+  function validateActivity(a){
+    fields(a,['groups','asOf','limited','stale'])
+    expect(Array.isArray(a.groups) && a.groups.length<=5 && stamp(a.asOf) &&
+      typeof a.limited==='boolean' && typeof a.stale==='boolean','活动快照无效')
+    const seen=new Set()
+    for(const g of a.groups){
+      fields(g,['channel','count','lastAt','signal'])
+      expect(typeof g.channel==='string' && Object.hasOwn(channels,g.channel) && !seen.has(g.channel) &&
+        Number.isSafeInteger(g.count) && g.count>0 && g.count<1e9 && stamp(g.lastAt) &&
+        typeof g.signal==='string' && Object.hasOwn(signals,g.signal),'活动记录无效')
+      seen.add(g.channel)
+    }
+  }
+  function activityRows(db, channel='') {
+    return db.devices.flatMap(d=>(d.activity?.groups??[])
+      .filter(g=>!channel || g.channel===channel)
+      .map(g=>({...g,device:d, id:d.id+':'+g.channel})))
+      .sort((a,b)=>Number(a.device.activity.stale)-Number(b.device.activity.stale) ||
+        Date.parse(b.lastAt)-Date.parse(a.lastAt) || a.id.localeCompare(b.id))
+  }
   function expect(ok, message) {
     if (!ok) throw new Error(message)
   }
@@ -27,14 +62,15 @@
       Array.isArray(data.runs) && data.runs.length <= 500, '设备或运行记录数量不合法')
     const devices = new Set(), runs = new Set()
     for (const d of data.devices) {
-      fields(d, ['id','name','os','runtime','link','check','sessions24h'])
+      fields(d, ['id','name','os','runtime','link','check','sessions24h','activity'])
+      if(d.activity!=null)validateActivity(d.activity)
       id(d.id, devices)
       for (const v of [d.name,d.os,d.runtime]) label(v, 36)
       expect(['local','reachable','unknown'].includes(d.link) && typeof d.check === 'string' && Object.hasOwn(check,d.check), '设备检查结果无效')
       if (d.sessions24h !== undefined) expect(Number.isSafeInteger(d.sessions24h) && d.sessions24h >= 0, '会话计数无效')
     }
     for (const r of data.runs) {
-      fields(r, ['id','title','project','device','source','state','evidence'])
+      fields(r, ['id','title','project','device','source','state','evidence','metrics'])
       id(r.id, runs)
       label(r.title)
       if (r.project !== null) label(r.project, 40)
@@ -42,6 +78,10 @@
       expect(devices.has(r.device) && typeof r.source === 'string' && typeof r.state === 'string' &&
         Object.hasOwn(source,r.source) && Object.hasOwn(state,r.state), '运行记录无法关联')
       expect(r.state !== 'accepted' || !!r.evidence, '已验收的任务必须提供证据摘要')
+      if(r.source==='monitor'){
+        const status=monitorState(r.metrics)
+        expect(r.project && (r.state===status || (r.state==='stale' && r.metrics)), '项目状态与指标不符')
+      } else expect(r.metrics===undefined && !['current','delayed','errors','stale'].includes(r.state),'任务不能使用项目指标')
     }
     return data
   }
@@ -53,10 +93,10 @@
     return {
       reached: data.devices.filter(d => d.link !== 'unknown').length,
       projects: [...new Set(data.runs.map(r => r.project).filter(p => p !== null))],
-      pending: entries.filter(r => ['waiting','review','unknown'].includes(r.state)).length
+      pending: entries.filter(r => ['waiting','review','unknown','delayed','errors','stale'].includes(r.state)).length
     }
   }
-  const api = { state, source, check, validate, filter, summary }
+  const api = { state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState }
   if (typeof module !== 'undefined') module.exports = api
   else root.Desk = api
 })(globalThis)

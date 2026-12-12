@@ -1,28 +1,18 @@
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { collect } from '../src/collect.mjs'
+import { collect, loadDevices } from '../src/collect.mjs'
+import { reconcile } from '../src/activity.mjs'
+import { withReceipts } from '../src/receipts.mjs'
 import { report } from './report.mjs'
 
 const host='127.0.0.1'
-const listPath=join(homedir(),'.local','share','CrewUP','devices.json')
-async function loadDevices() {
-  try {
-    return JSON.parse(await readFile(listPath,'utf8'))
-  } catch(e) {
-    if(e.code==='ENOENT')return [{id:'local',name:'这台电脑',profile:'local'}]
-    throw e
-  }
-}
 
 export async function createDesk(scan) {
   let current=await scan()
   let page=await report(current,{live:true})
   let pending
   async function refresh(){
-    const next=await scan()
+    const next=reconcile(current,await scan())
     const html=await report(next,{live:true})
     current=next
     page=html
@@ -42,6 +32,10 @@ export async function createDesk(scan) {
     if (req.headers.host !== authority) return respond(403)
     if (req.method==='GET' && req.url==='/')return respond(200,page,'text/html')
     if (req.method==='GET' && req.url==='/healthz')return respond(200,'CrewUP')
+    if (req.method==='GET' && req.url==='/api/status'){
+      if (req.headers['x-crewup']!=='status' || (req.headers.origin && req.headers.origin!=='http://'+authority)) return respond(403)
+      return respond(200,JSON.stringify(current),'application/json')
+    }
     if (req.method==='GET' && req.url==='/favicon.ico')return respond(204)
     if (req.url!=='/api/refresh')return respond(404)
     if (req.method!=='POST')return respond(405)
@@ -60,7 +54,7 @@ export async function createDesk(scan) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   try {
     const rows=await loadDevices()
-    const server=await createDesk(()=>collect(rows))
+    const server=await createDesk(async()=>withReceipts(await collect(rows)))
     server.on('error',()=>{console.error('CrewUP 无法监听本机端口 4178。');process.exitCode=1})
     server.listen(4178,host,()=>console.log('CrewUP 已启动 http://127.0.0.1:4178/'))
   } catch {

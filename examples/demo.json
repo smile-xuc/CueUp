@@ -2,17 +2,188 @@
   "schema": 1,
   "capturedAt": "2026-12-12T09:30:00+08:00",
   "devices": [
-    {"id":"studio","name":"创作主机","os":"macOS","runtime":"Codex","link":"local","check":"cli"},
-    {"id":"mini","name":"资料助手","os":"macOS","runtime":"Hermes","link":"reachable","check":"process","sessions24h":9},
-    {"id":"air","name":"随身电脑","os":"macOS","runtime":"Hermes","link":"unknown","check":"unknown"},
-    {"id":"win","name":"测试机","os":"Windows","runtime":"OpenClaw","link":"reachable","check":"listener"},
-    {"id":"linux","name":"轻量节点","os":"Linux","runtime":"Codex CLI","link":"reachable","check":"cli"}
+    {
+      "id": "studio",
+      "name": "创作主机",
+      "os": "macOS",
+      "runtime": "Codex",
+      "link": "local",
+      "check": "cli"
+    },
+    {
+      "id": "mini",
+      "name": "资料助手",
+      "os": "macOS",
+      "runtime": "Hermes",
+      "link": "reachable",
+      "check": "process",
+      "sessions24h": 9,
+      "activity": {
+        "asOf": "2026-12-12T01:30:00Z",
+        "stale": false,
+        "limited": false,
+        "groups": [
+          {
+            "channel": "telegram",
+            "count": 5,
+            "lastAt": "2026-12-12T01:28:00Z",
+            "signal": "unknown"
+          },
+          {
+            "channel": "cron",
+            "count": 8,
+            "lastAt": "2026-12-12T01:13:00Z",
+            "signal": "closed"
+          },
+          {
+            "channel": "terminal",
+            "count": 2,
+            "lastAt": "2026-12-12T00:15:00Z",
+            "signal": "closed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "air",
+      "name": "随身电脑",
+      "os": "macOS",
+      "runtime": "Hermes",
+      "link": "unknown",
+      "check": "unknown",
+      "activity": {
+        "asOf": "2026-12-12T00:30:00Z",
+        "stale": true,
+        "limited": false,
+        "groups": [
+          {
+            "channel": "telegram",
+            "count": 1,
+            "lastAt": "2026-12-12T00:09:00Z",
+            "signal": "unknown"
+          }
+        ]
+      }
+    },
+    {
+      "id": "win",
+      "name": "测试机",
+      "os": "Windows",
+      "runtime": "OpenClaw",
+      "link": "reachable",
+      "check": "listener",
+      "activity": {
+        "asOf": "2026-12-12T01:30:00Z",
+        "stale": false,
+        "limited": false,
+        "groups": [
+          {
+            "channel": "telegram",
+            "count": 3,
+            "lastAt": "2026-12-12T01:25:00Z",
+            "signal": "done"
+          },
+          {
+            "channel": "cron",
+            "count": 4,
+            "lastAt": "2026-12-12T00:42:00Z",
+            "signal": "failed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "linux",
+      "name": "轻量节点",
+      "os": "Linux",
+      "runtime": "Codex CLI",
+      "link": "reachable",
+      "check": "cli"
+    }
   ],
   "runs": [
-    {"id":"r1","title":"确认 Edge 测试范围","project":"新版本验收","device":"win","source":"desk","state":"waiting","evidence":null},
-    {"id":"r2","title":"检查 Linux 安装步骤","project":"新版本验收","device":"linux","source":"app","state":"running","evidence":null},
-    {"id":"r3","title":"整理公开资料来源","project":"行业周报","device":"mini","source":"telegram","state":"review","evidence":"12 篇公开资料已整理，等待核对引用"},
-    {"id":"r4","title":"核对版本清单","project":"新版本验收","device":"studio","source":"local","state":"accepted","evidence":"版本清单与发布候选版本一致，已人工核对"},
-    {"id":"r5","title":"私人助理会话","project":null,"device":"air","source":"telegram","state":"unknown","evidence":null}
+    {
+      "id": "r1",
+      "title": "确认 Edge 测试范围",
+      "project": "新版本验收",
+      "device": "win",
+      "source": "desk",
+      "state": "waiting",
+      "evidence": null
+    },
+    {
+      "id": "r2",
+      "title": "检查 Linux 安装步骤",
+      "project": "新版本验收",
+      "device": "linux",
+      "source": "app",
+      "state": "running",
+      "evidence": null
+    },
+    {
+      "id": "r3",
+      "title": "整理公开资料来源",
+      "project": "行业周报",
+      "device": "mini",
+      "source": "telegram",
+      "state": "review",
+      "evidence": "12 篇公开资料已整理，等待核对引用"
+    },
+    {
+      "id": "r4",
+      "title": "核对版本清单",
+      "project": "新版本验收",
+      "device": "studio",
+      "source": "local",
+      "state": "accepted",
+      "evidence": "版本清单与发布候选版本一致，已人工核对"
+    },
+    {
+      "id": "r5",
+      "title": "私人助理会话",
+      "project": null,
+      "device": "air",
+      "source": "telegram",
+      "state": "unknown",
+      "evidence": null
+    },
+    {
+      "id": "sync-web",
+      "title": "网页资料同步",
+      "project": "资料同步",
+      "device": "mini",
+      "source": "monitor",
+      "state": "current",
+      "evidence": "按最近一次抓取时间统计，后续处理结果需要单独核实。",
+      "metrics": {
+        "asOf": "2026-12-12T01:30:00Z",
+        "windowMinutes": 30,
+        "fresh": 3,
+        "total": 3,
+        "lastInputAt": "2026-12-12T01:28:00Z",
+        "lastFinishedAt": "2026-12-12T01:20:00Z",
+        "calls24h": 24,
+        "failed24h": 0
+      }
+    },
+    {
+      "id": "sync-feed",
+      "title": "订阅源同步",
+      "project": "资料同步",
+      "device": "win",
+      "source": "monitor",
+      "state": "delayed",
+      "evidence": "一条订阅源超过半小时没有更新，请在原机核对。",
+      "metrics": {
+        "asOf": "2026-12-12T01:30:00Z",
+        "windowMinutes": 30,
+        "fresh": 1,
+        "total": 2,
+        "lastInputAt": "2026-12-12T01:23:00Z",
+        "lastFinishedAt": "2026-12-12T01:24:00Z",
+        "calls24h": 12,
+        "failed24h": 1
+      }
+    }
   ]
 }
