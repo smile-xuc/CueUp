@@ -18,5 +18,11 @@ WITH recent AS (
     row_number() OVER (PARTITION BY channel ORDER BY last_at DESC,signal DESC) AS position
   FROM observations WHERE last_at BETWEEN unixepoch()-86400 AND unixepoch()
 )
-SELECT 'activity',channel,total,cast(last_at AS INTEGER),signal FROM ranked WHERE position=1;
+SELECT 'activity',channel,total,cast(last_at AS INTEGER),signal FROM ranked WHERE position=1
+UNION ALL
+SELECT 'moment',channel,n,t,signal FROM (
+  SELECT channel,signal,count(*) AS n,cast(max(last_at) AS INTEGER) AS t
+  FROM ranked GROUP BY channel,signal,cast(last_at/60 AS INTEGER)
+  ORDER BY t DESC,channel,signal LIMIT 64
+);
 SELECT 'activity-end',0;

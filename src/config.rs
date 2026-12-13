@@ -1,9 +1,10 @@
-use crate::model::{Device, id, safe_title, text};
+use crate::model::{Compute, Device, Node, Role, id, safe_title, text};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
     env, fs,
+    net::Ipv4Addr,
     path::PathBuf,
 };
 
@@ -27,6 +28,12 @@ pub enum Profile {
     Hermes,
     OpenClaw,
     Linux,
+    HomeAssistant,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Plugin {
+    DailySummary,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -35,7 +42,13 @@ pub struct Target {
     pub name: String,
     pub profile: Profile,
     #[serde(default, deserialize_with = "crate::model::present")]
+    pub compute: Option<Compute>,
+    #[serde(default)]
+    pub plugins: Vec<Plugin>,
+    #[serde(default, deserialize_with = "crate::model::present")]
     pub alias: Option<String>,
+    #[serde(default, deserialize_with = "crate::model::present")]
+    pub address: Option<Ipv4Addr>,
     #[serde(default, deserialize_with = "crate::model::present")]
     pub observe: Option<bool>,
     #[serde(default, deserialize_with = "crate::model::present")]
@@ -62,8 +75,21 @@ impl Target {
             Profile::Hermes => ("macOS", "Hermes"),
             Profile::OpenClaw => ("Windows", "OpenClaw"),
             Profile::Linux => ("Linux", "Codex CLI"),
+            Profile::HomeAssistant => ("未核实", "Home Assistant"),
+        };
+        let role = match self.profile {
+            Profile::Local => Role::Coordinator,
+            Profile::HomeAssistant => Role::Service,
+            _ if self.agent() && self.dispatch == Some(true) => Role::Worker,
+            _ => Role::Observer,
         };
         Device {
+            node: Some(Node {
+                role,
+                compute: self.compute.unwrap_or_default(),
+                version: None,
+                version_at: None,
+            }),
             id: self.id.clone(),
             name: self.name.clone(),
             os: os.into(),
@@ -83,17 +109,27 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Target>> {
     for row in &rows {
         ensure!(id(&row.id) && ids.insert(&row.id) && text(&row.name, 36));
         let simple = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
-        match &row.alias {
-            None => ensure!(row.profile == Profile::Local),
-            Some(s) => ensure!(
-                row.profile != Profile::Local
-                    && (1..=63).contains(&s.len())
-                    && s.as_bytes()[0].is_ascii_alphanumeric()
-                    && s.bytes().all(simple)
-            ),
+        match row.profile {
+            Profile::HomeAssistant => {
+                ensure!(row.alias.is_none() && row.address.is_some_and(|ip| ip.is_private()));
+            }
+            Profile::Local => ensure!(row.alias.is_none() && row.address.is_none()),
+            _ => {
+                let s = row.alias.as_deref().unwrap_or_default();
+                ensure!(
+                    row.address.is_none()
+                        && (1..=63).contains(&s.len())
+                        && s.as_bytes()[0].is_ascii_alphanumeric()
+                        && s.bytes().all(simple)
+                );
+            }
         }
+        ensure!(
+            row.plugins.is_empty() || (row.profile == Profile::Local && row.plugins.len() == 1)
+        );
+        ensure!(row.compute.is_none() || (row.agent() && row.dispatch == Some(true)));
         ensure!(row.agent() || (row.dispatch.is_none() && row.observe.is_none()));
-        ensure!(row.profile != Profile::Linux || row.schedules.is_none());
+        ensure!(row.profile == Profile::Local || row.agent() || row.schedules.is_none());
         if let Some(labels) = &row.launch_agents {
             ensure!(
                 matches!(row.profile, Profile::Local | Profile::Hermes)

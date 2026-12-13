@@ -66,9 +66,72 @@ pub struct Snapshot {
     pub devices: Vec<Device>,
     pub runs: Vec<Run>,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Coordinator,
+    Worker,
+    Observer,
+    Service,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Compute {
+    #[default]
+    Unknown,
+    Lan,
+    Cloud,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Node {
+    pub role: Role,
+    pub compute: Compute,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub version: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub version_at: Option<String>,
+}
+impl Node {
+    fn validate(&self, device: &Device) -> Result<()> {
+        ensure!(self.role == Role::Worker || self.compute == Compute::Unknown);
+        ensure!((self.role == Role::Service) == (device.runtime == "Home Assistant"));
+        if self.role == Role::Worker {
+            ensure!(
+                matches!(device.runtime.as_str(), "Hermes" | "OpenClaw") && device.link != "local"
+            );
+        }
+        if self.role == Role::Coordinator {
+            ensure!(matches!(device.link.as_str(), "unknown" | "local"));
+        }
+        ensure!(self.version.is_some() == self.version_at.is_some());
+        if let (Some(version), Some(at)) = (&self.version, &self.version_at) {
+            static VERSION: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$").unwrap());
+            ensure!(self.role != Role::Service && VERSION.is_match(version));
+            stamp(at)?;
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Device {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub node: Option<Node>,
     pub id: String,
     pub name: String,
     pub os: String,
@@ -95,6 +158,8 @@ pub struct Device {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Activity {
     pub groups: Vec<Channel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<Channel>,
     pub as_of: String,
     pub stale: bool,
     pub limited: bool,
@@ -121,11 +186,19 @@ pub struct Group {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Job {
     pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
     pub mode: String,
     pub rate: String,
     pub result: String,
     #[serde(deserialize_with = "required")]
     pub last_at: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub previous_success_at: Option<String>,
     #[serde(deserialize_with = "required")]
     pub next_at: Option<String>,
 }
@@ -133,6 +206,20 @@ pub struct Job {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    #[serde(
+        rename = "startedAt",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub started_at: Option<String>,
+    #[serde(
+        rename = "recordedAt",
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub recorded_at: Option<String>,
     pub id: String,
     pub title: String,
     pub device: String,
@@ -168,6 +255,12 @@ pub struct Metrics {
         deserialize_with = "present"
     )]
     pub buckets: Option<[Bucket; 6]>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub lanes: Option<Vec<Lane>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,6 +269,103 @@ pub struct Bucket {
     pub failed: u32,
 }
 
+/// A bounded recent suffix, newest first. Never forward free-form error text.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Lane {
+    pub code: String,
+    pub calls: u32,
+    pub failed: u32,
+    #[serde(deserialize_with = "required")]
+    pub last_input_at: Option<String>,
+    pub events: Vec<Call>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Call {
+    pub started_at: String,
+    #[serde(deserialize_with = "required")]
+    pub finished_at: Option<String>,
+    pub state: String,
+    pub attempts: u16,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub reason: Option<String>,
+}
+impl Lane {
+    fn validate(&self, at: i64) -> Result<()> {
+        static CODE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^[A-Z]{1,3}[0-9]{1,4}$").unwrap());
+        ensure!(
+            CODE.is_match(&self.code)
+                && self.failed <= self.calls
+                && self.events.len() <= 64
+                && self.events.len() <= self.calls as usize
+        );
+        if let Some(t) = &self.last_input_at {
+            ensure!(stamp(t)? <= at + 30_000);
+        }
+        let mut prev = at;
+        let mut failures = 0;
+        for e in &self.events {
+            let start = stamp(&e.started_at)?;
+            ensure!((at - 86_400_000..=prev).contains(&start) && (1..=999).contains(&e.attempts));
+            prev = start;
+            ensure!(matches!(
+                e.state.as_str(),
+                "ok" | "running" | "failed" | "ready" | "rejected" | "unknown"
+            ));
+            if let Some(t) = &e.finished_at {
+                ensure!(e.state != "running" && (start..=at + 30_000).contains(&stamp(t)?));
+            } else {
+                ensure!(e.state != "ok");
+            }
+            if e.state == "failed" {
+                failures += 1;
+            }
+            if let Some(reason) = &e.reason {
+                ensure!(
+                    e.state == "failed"
+                        && matches!(
+                            reason.as_str(),
+                            "timeout"
+                                | "rate_limit"
+                                | "auth"
+                                | "network"
+                                | "invalid_json"
+                                | "inference_or_json"
+                                | "unknown"
+                        )
+                );
+            }
+        }
+        ensure!(
+            failures <= self.failed
+                && self.failed - failures <= self.calls - self.events.len() as u32
+        );
+        Ok(())
+    }
+    pub fn recovered(&self) -> bool {
+        if self.failed == 0
+            || self.events.iter().filter(|e| e.state == "failed").count() != self.failed as usize
+        {
+            return false;
+        }
+        let mut end = i64::MIN;
+        for failure in self.events.iter().filter(|e| e.state == "failed") {
+            let Some(time) = failure.finished_at.as_deref().and_then(|s| stamp(s).ok()) else {
+                return false;
+            };
+            end = end.max(time);
+        }
+        self.events
+            .iter()
+            .any(|e| e.state == "ok" && stamp(&e.started_at).is_ok_and(|time| time > end))
+    }
+}
 impl Metrics {
     pub fn state(&self) -> Result<&'static str> {
         let at = stamp(&self.as_of)?;
@@ -207,8 +397,33 @@ impl Metrics {
                 parts.iter().map(|b| u64::from(b.failed)).sum::<u64>() == u64::from(self.failed24h)
             );
         }
+        let mut recovered = false;
+        if let Some(lanes) = &self.lanes {
+            ensure!(lanes.len() == self.total as usize && lanes.len() <= 64);
+            let mut ids = HashSet::new();
+            let mut fresh = 0;
+            for lane in lanes {
+                lane.validate(at)?;
+                ensure!(ids.insert(&lane.code));
+                if lane.last_input_at.as_deref().is_some_and(|s| {
+                    stamp(s).is_ok_and(|t| at - t <= i64::from(self.window_minutes) * 60_000)
+                }) {
+                    fresh += 1;
+                }
+            }
+            ensure!(fresh == self.fresh);
+            ensure!(
+                lanes.iter().map(|l| u64::from(l.calls)).sum::<u64>() == u64::from(self.calls24h)
+            );
+            ensure!(
+                lanes.iter().map(|l| u64::from(l.failed)).sum::<u64>() == u64::from(self.failed24h)
+            );
+            recovered = self.failed24h > 0 && lanes.iter().all(|l| l.failed == 0 || l.recovered());
+        }
         Ok(if self.fresh < self.total {
             "delayed"
+        } else if recovered {
+            "recovered"
         } else if self.failed24h > 0 {
             "errors"
         } else {
@@ -220,9 +435,21 @@ impl Activity {
     pub fn validate(&self) -> Result<()> {
         stamp(&self.as_of)?;
         let mut seen = HashSet::new();
+        ensure!(self.timeline.len() <= 64);
         for g in &self.groups {
+            ensure!(seen.insert(&g.channel));
+            ensure!(
+                self.timeline
+                    .iter()
+                    .filter(|t| t.channel == g.channel)
+                    .map(|t| u64::from(t.count))
+                    .sum::<u64>()
+                    <= u64::from(g.count)
+            );
+        }
+        for g in self.groups.iter().chain(&self.timeline) {
             stamp(&g.last_at)?;
-            ensure!(seen.insert(&g.channel) && (1..1_000_000_000).contains(&g.count));
+            ensure!(seen.contains(&g.channel) && (1..1_000_000_000).contains(&g.count));
             ensure!(matches!(
                 g.channel.as_str(),
                 "telegram" | "cron" | "terminal" | "api" | "other"
@@ -236,13 +463,22 @@ impl Activity {
     }
 }
 impl Job {
+    pub fn success(&self) -> Option<&str> {
+        if self.result == "ok" {
+            self.last_at.as_deref()
+        } else {
+            self.previous_success_at.as_deref()
+        }
+    }
     pub fn unknown(title: &str) -> Self {
         Self {
             title: title.into(),
+            needs: vec![],
             mode: "unknown".into(),
             rate: "custom".into(),
             result: "unknown".into(),
             last_at: None,
+            previous_success_at: None,
             next_at: None,
         }
     }
@@ -277,6 +513,13 @@ impl Group {
             ensure!(jobs.len() <= 300);
             for j in jobs {
                 ensure!(safe_title(&j.title) && RATE.is_match(&j.rate));
+                ensure!(
+                    j.needs.len() <= 5
+                        && j.needs.iter().all(|n| matches!(
+                            n.as_str(),
+                            "thread" | "workspace" | "ssh" | "launchd" | "directory"
+                        ))
+                );
                 ensure!(matches!(
                     j.mode.as_str(),
                     "enabled" | "paused" | "complete" | "unknown"
@@ -287,6 +530,9 @@ impl Group {
                 ));
                 if let Some(t) = &j.last_at {
                     stamp(t)?;
+                }
+                if let Some(t) = &j.previous_success_at {
+                    ensure!(j.result != "ok" && stamp(t)? <= stamp(&self.as_of)?);
                 }
                 if let Some(t) = &j.next_at {
                     ensure!(j.mode == "enabled");
@@ -313,8 +559,17 @@ impl Snapshot {
             ensure!([&d.name, &d.os, &d.runtime].iter().all(|s| text(s, 36)));
             ensure!(
                 matches!(d.link.as_str(), "reachable" | "local" | "unknown")
-                    && matches!(d.check.as_str(), "cli" | "listener" | "process" | "unknown")
+                    && matches!(
+                        d.check.as_str(),
+                        "cli" | "listener" | "process" | "unknown" | "ha_web"
+                    )
             );
+            if let Some(node) = &d.node {
+                node.validate(d)?;
+            }
+            if d.check == "ha_web" {
+                ensure!(d.runtime == "Home Assistant" && d.link == "reachable");
+            }
             if let Some(Some(a)) = &d.activity {
                 a.validate()?;
             }
@@ -336,6 +591,11 @@ impl Snapshot {
                 r.project.as_ref().is_none_or(|s| text(s, 40))
                     && r.evidence.as_ref().is_none_or(|s| text(s, 96))
             );
+            match (&r.started_at, &r.recorded_at) {
+                (None, None) => (),
+                (Some(a), Some(b)) => ensure!(r.source != "monitor" && stamp(a)? <= stamp(b)?),
+                _ => anyhow::bail!("incomplete run times"),
+            }
             if r.source == "monitor" {
                 ensure!(r.project.is_some());
                 match &r.metrics {
@@ -393,6 +653,39 @@ impl Snapshot {
                 }));
             }
             for g in &mut d.schedules {
+                // Preserve a known success if a later attempt is running or has failed.
+                // Never guess identity for redacted names or duplicate schedules.
+                if let Some(jobs) = g.jobs.as_mut()
+                    && let Some(before) = old
+                        .schedules
+                        .iter()
+                        .find(|o| o.source == g.source)
+                        .and_then(|o| o.jobs.as_ref())
+                    && !g.stale
+                {
+                    for i in 0..jobs.len() {
+                        let job = &jobs[i];
+                        if job.result == "ok"
+                            || job.title == "名称已隐藏"
+                            || job.previous_success_at.is_some()
+                        {
+                            continue;
+                        }
+                        let same =
+                            |other: &&Job| other.title == job.title && other.rate == job.rate;
+                        let mut prior = before.iter().filter(same);
+                        if let Some(at) = prior.next().and_then(Job::success)
+                            && prior.next().is_none()
+                            && jobs.iter().filter(same).count() == 1
+                            && stamp(at).is_ok_and(|t| {
+                                stamp(&g.as_of)
+                                    .is_ok_and(|now| (0..86_400_000).contains(&(now - t)))
+                            })
+                        {
+                            jobs[i].previous_success_at = Some(at.into());
+                        }
+                    }
+                }
                 if g.jobs.is_none()
                     && let Some(before) = old.schedules.iter().find(|o| o.source == g.source)
                 {

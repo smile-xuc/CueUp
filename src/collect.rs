@@ -5,7 +5,6 @@ use crate::{
     projects::{self, Project},
 };
 use anyhow::{Result, ensure};
-use futures_util::future::join_all;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{env, os::unix::fs::PermissionsExt};
@@ -19,46 +18,51 @@ const LINUX: &str = "if mise which codex >/dev/null 2>&1 || command -v codex >/d
 fn probe(profile: Profile, observe: bool) -> String {
     match profile {
         Profile::Hermes if observe => format!(
-            r#"{HERMES}
-if test -f "$HOME/.hermes/state.db"; then
+            r#"if test -f "$HOME/.hermes/state.db"; then
 sqlite3 -batch -bail -noheader -separator '|' -readonly "$HOME/.hermes/state.db" "{}" 2>/dev/null || true
 fi"#,
             include_str!("probes/hermes.sql")
         ),
         Profile::Hermes => HERMES.into(),
         Profile::OpenClaw => {
-            let extra = if observe {
-                format!(
-                    "; {}",
-                    include_str!("probes/windows.ps1")
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                )
+            let script = if observe {
+                include_str!("probes/windows.ps1")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
             } else {
-                String::new()
+                WINDOWS.to_owned()
             };
-            format!(r#"powershell -NoProfile -NonInteractive -Command "{WINDOWS}{extra}""#)
+            format!(r#"powershell -NoProfile -NonInteractive -Command "{script}""#)
         }
         Profile::Linux => LINUX.into(),
-        Profile::Local => unreachable!(),
+        Profile::Local | Profile::HomeAssistant => unreachable!(),
     }
 }
 fn activity(raw: &str, profile: Profile, at: i64) -> Result<Activity> {
     let mut groups = vec![];
+    let mut timeline = vec![];
     let mut end = None;
     for line in raw.lines() {
         if let Some(flag) = line.strip_prefix("activity-end|") {
             ensure!(end.is_none() && matches!(flag, "0" | "1"));
             end = Some(flag == "1");
-        } else if let Some(data) = line.strip_prefix("activity|") {
+        } else if let Some(data) = line
+            .strip_prefix("activity|")
+            .or_else(|| line.strip_prefix("moment|"))
+        {
+            let event = line.starts_with("moment|");
             let fields = data.split('|').collect::<Vec<_>>();
             let [channel, count, time, signal] = fields[..] else {
                 anyhow::bail!("invalid activity")
             };
             ensure!(
                 end.is_none()
-                    && groups.len() < 5
+                    && (if event {
+                        timeline.len() < 64
+                    } else {
+                        groups.len() < 5
+                    })
                     && time.len() == 10
                     && time.bytes().all(|c| c.is_ascii_digit())
             );
@@ -74,7 +78,7 @@ fn activity(raw: &str, profile: Profile, at: i64) -> Result<Activity> {
             });
             let ms = time.parse::<i64>()? * 1000;
             ensure!((-300000..=86700000).contains(&(at - ms)));
-            groups.push(Channel {
+            (if event { &mut timeline } else { &mut groups }).push(Channel {
                 channel: channel.into(),
                 count: count.parse()?,
                 last_at: iso(ms),
@@ -84,6 +88,7 @@ fn activity(raw: &str, profile: Profile, at: i64) -> Result<Activity> {
     }
     let a = Activity {
         groups,
+        timeline,
         as_of: iso(at),
         stale: false,
         limited: end.ok_or_else(|| anyhow::anyhow!("missing end"))?,
@@ -95,10 +100,119 @@ fn activity(raw: &str, profile: Profile, at: i64) -> Result<Activity> {
     );
     Ok(a)
 }
-async fn check(row: &Target) -> Device {
-    let mut d = row.device();
-    if row.profile == Profile::Local {
-        d.link = "local".into();
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum Part {
+    Check,
+    Version,
+    Activity,
+    Schedules,
+    Projects,
+}
+
+pub enum Update {
+    Version(Option<String>),
+    Check {
+        link: &'static str,
+        check: &'static str,
+        sessions: Option<u32>,
+        error: Option<&'static str>,
+    },
+    Activity(Option<Activity>),
+    Schedules(Vec<Group>),
+    Projects(Vec<Run>),
+}
+
+pub fn plan(row: &Target, projects: &[Project]) -> Vec<Part> {
+    let mut parts = vec![Part::Check];
+    if row.profile != Profile::HomeAssistant {
+        parts.push(Part::Version);
+    }
+    if row.observe == Some(true) {
+        parts.push(Part::Activity);
+    }
+    if row.schedules == Some(true) || row.launch_agents.is_some() {
+        parts.push(Part::Schedules);
+    }
+    if projects.iter().any(|p| p.device == row.id) {
+        parts.push(Part::Projects);
+    }
+    parts
+}
+
+pub async fn sample(row: &Target, projects: &[Project], part: Part) -> Update {
+    match part {
+        Part::Check => check(row).await,
+        Part::Version => Update::Version(version(row).await),
+        Part::Activity => {
+            let command = probe(row.profile, true);
+            let data = ssh(row, &command, &[], 22, 8192)
+                .await
+                .ok()
+                .and_then(|out| activity(&String::from_utf8_lossy(&out), row.profile, now()).ok());
+            Update::Activity(data)
+        }
+        Part::Schedules => Update::Schedules(schedules(row).await),
+        Part::Projects => {
+            Update::Projects(projects::collect(std::slice::from_ref(row), projects).await)
+        }
+    }
+}
+
+// Retain only the CLI's numeric version, never its build hash, paths or extra banner lines.
+fn parse_version(profile: Profile, data: &[u8]) -> Option<String> {
+    let prefix = match profile {
+        Profile::Local | Profile::Linux => "codex-cli",
+        Profile::Hermes => "Hermes Agent",
+        Profile::OpenClaw => "OpenClaw",
+        Profile::HomeAssistant => return None,
+    };
+    let text = std::str::from_utf8(data).ok()?;
+    let value = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(prefix)?.strip_prefix(' '))?;
+    let word = value.split_whitespace().next()?;
+    let v = word.strip_prefix('v').unwrap_or(word);
+    let mut parts = v.split('.');
+    (parts.clone().count() == 3
+        && parts.all(|n| (1..=5).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())))
+    .then(|| v.to_owned())
+}
+async fn version(row: &Target) -> Option<String> {
+    let cmd = match row.profile {
+        Profile::Hermes => "~/.local/bin/hermes --version",
+        Profile::OpenClaw => "openclaw.cmd --version",
+        Profile::Linux => {
+            r#"if bin=$(mise which codex 2>/dev/null); then "$bin" --version; else codex --version; fi"#
+        }
+        Profile::Local => {
+            let mut cmd = tokio::process::Command::new("codex");
+            cmd.arg("--version");
+            return parse_version(
+                row.profile,
+                &crate::process::run(cmd, &[], 4, 8192).await.ok()?,
+            );
+        }
+        Profile::HomeAssistant => return None,
+    };
+    parse_version(row.profile, &ssh(row, cmd, &[], 15, 8192).await.ok()?)
+}
+
+async fn check(row: &Target) -> Update {
+    let mut link = "unknown";
+    let mut check = "unknown";
+    let mut sessions = None;
+    let mut error = None;
+    if row.profile == Profile::HomeAssistant {
+        match crate::home_assistant::check(row.address.expect("validated address")).await {
+            Ok(()) => {
+                link = "reachable";
+                check = "ha_web";
+            }
+            Err(reason) => error = Some(reason),
+        }
+    } else if row.profile == Profile::Local {
+        link = "local";
         if env::split_paths(&env::var_os("PATH").unwrap_or_default()).any(|dir| {
             dir.is_absolute()
                 && dir
@@ -106,40 +220,53 @@ async fn check(row: &Target) -> Device {
                     .metadata()
                     .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         }) {
-            d.check = "cli".into();
+            check = "cli";
+        } else {
+            error = Some("cli");
         }
-        return d;
-    }
-    let observe = row.observe == Some(true);
-    let name = match row.profile {
-        Profile::Hermes => "process",
-        Profile::OpenClaw => "listener",
-        _ => "cli",
-    };
-    let command = probe(row.profile, observe);
-    let Ok(out) = ssh(row, &command, &[], if observe { 22 } else { 12 }, 8192).await else {
-        return d;
-    };
-    d.link = "reachable".into();
-    let raw = String::from_utf8_lossy(&out);
-    let marker = format!("crew:{name}");
-    if raw.lines().any(|s| s == marker) {
-        d.check = name.into()
-    }
-    if row.profile == Profile::Hermes {
-        let mut lines = raw.lines();
-        if lines.any(|s| s == marker || s == "crew:unknown")
-            && let Some(n) = lines.next()
-            && n.len() <= 9
-            && n.bytes().all(|c| c.is_ascii_digit())
-        {
-            d.sessions = n.parse().ok();
+    } else {
+        let name = match row.profile {
+            Profile::Hermes => "process",
+            Profile::OpenClaw => "listener",
+            _ => "cli",
+        };
+        let command = probe(row.profile, false);
+        match ssh(row, &command, &[], 12, 8192).await {
+            Ok(out) => {
+                link = "reachable";
+                let raw = String::from_utf8_lossy(&out);
+                let marker = format!("crew:{name}");
+                if raw.lines().any(|s| s == marker) {
+                    check = name;
+                } else {
+                    error = Some(name);
+                }
+                if row.profile == Profile::Hermes {
+                    let mut lines = raw.lines();
+                    if lines.any(|s| s == marker || s == "crew:unknown")
+                        && let Some(n) = lines.next()
+                        && n.len() <= 9
+                        && n.bytes().all(|c| c.is_ascii_digit())
+                    {
+                        sessions = n.parse().ok();
+                    }
+                }
+            }
+            Err(e) => {
+                error = Some(if e.is::<tokio::time::error::Elapsed>() {
+                    "timeout"
+                } else {
+                    "ssh"
+                })
+            }
         }
     }
-    if observe {
-        d.activity = Some(activity(&raw, row.profile, now()).ok());
+    Update::Check {
+        link,
+        check,
+        sessions,
+        error,
     }
-    d
 }
 
 fn digest(s: &str) -> String {
@@ -168,6 +295,9 @@ fn read_group(row: &Target, source: &str, value: Value) -> Result<Vec<Job>> {
     Ok(result)
 }
 async fn schedules(row: &Target) -> Vec<Group> {
+    if row.profile == Profile::HomeAssistant {
+        return vec![];
+    }
     if row.profile == Profile::Local {
         return crate::local::schedules(row).await;
     }
@@ -176,7 +306,7 @@ async fn schedules(row: &Target) -> Vec<Group> {
         sources.push(match row.profile {
             Profile::Hermes => "hermes",
             Profile::OpenClaw => "openclaw",
-            Profile::Linux | Profile::Local => unreachable!(),
+            Profile::Linux | Profile::Local | Profile::HomeAssistant => unreachable!(),
         });
     }
     if row.launch_agents.is_some() {
@@ -214,27 +344,36 @@ async fn schedules(row: &Target) -> Vec<Group> {
         .collect()
 }
 
-pub async fn scan(rows: &[Target], projects: &[Project]) -> Result<Snapshot> {
-    let devices = join_all(rows.iter().map(|row| async move {
-        let (mut d, groups) = tokio::join!(check(row), schedules(row));
-        d.schedules = groups;
-        d
-    }));
-    let (devices, runs) = tokio::join!(devices, projects::collect(rows, projects));
-    let mut db = Snapshot {
-        schema: 1,
-        captured_at: iso(now()),
-        devices,
-        runs,
-    };
-    db.validate()?;
-    db.normalize();
-    Ok(db)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn versions_ignore_other_banner_fields() {
+        assert_eq!(
+            parse_version(
+                Profile::Hermes,
+                b"Hermes Agent v1.2.3 (2026.8.2)\nPython 3.10.4"
+            )
+            .as_deref(),
+            Some("1.2.3")
+        );
+        assert_eq!(
+            parse_version(Profile::OpenClaw, b"OpenClaw 2030.2.1 hash\r\n").as_deref(),
+            Some("2030.2.1")
+        );
+        assert_eq!(
+            parse_version(Profile::Linux, b"codex-cli 0.4.1\n").as_deref(),
+            Some("0.4.1")
+        );
+        for bad in [
+            "Other 1.2.3",
+            "codex-cli 1.2.3.4",
+            "codex-cli 1.2.3/extra",
+            "codex-cli 1.2.x",
+        ] {
+            assert!(parse_version(Profile::Local, bad.as_bytes()).is_none());
+        }
+    }
     #[test]
     fn activity_requires_complete_bounded_groups() {
         let entry = "activity|cron|4|1700000000|closed\n";

@@ -143,6 +143,8 @@ fn merge(db: &mut Snapshot, bytes: &[u8], time: i64) {
             .with_timezone(&Local)
             .format("%H:%M:%S");
         let row = Run {
+            started_at: Some(crate::model::iso(prior.map_or(at, |(time, _, _)| *time))),
+            recorded_at: Some(crate::model::iso(at)),
             id: format!("cli-{id}"),
             title: format!("{} · {clock} · {}", d.runtime, &id[..6]),
             device,

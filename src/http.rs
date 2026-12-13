@@ -1,80 +1,45 @@
-use crate::{journal, model::Snapshot, report};
+use crate::{
+    journal,
+    model::{self, Snapshot},
+    refresh::Refresh,
+    report,
+};
 use anyhow::{Result, ensure};
 use bytes::Bytes;
-use futures_util::future::BoxFuture;
 use http_body_util::{BodyExt, Empty, Full, Limited};
 use hyper::{HeaderMap, Method, Request, Response, StatusCode, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use std::{
-    convert::Infallible,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, watch},
+    sync::Semaphore,
     time::timeout,
 };
 
 pub const ADDRESS: &str = "127.0.0.1:4178";
-type Scan = Arc<dyn Fn() -> BoxFuture<'static, Result<Snapshot>> + Send + Sync>;
 type Reply = Response<Full<Bytes>>;
-struct Cache {
-    db: Snapshot,
-    html: Bytes,
-}
-impl Cache {
-    fn new(db: Snapshot) -> Result<Self> {
-        db.validate()?;
-        let html = Bytes::from(report::page(&db, true, false));
-        Ok(Self { db, html })
-    }
-}
-struct State {
-    cache: Arc<Cache>,
-    pending: Option<watch::Receiver<Option<bool>>>,
+#[derive(serde::Serialize)]
+struct Progress {
+    #[serde(flatten)]
+    live: crate::refresh::Live,
+    candidates: Vec<crate::routing::Candidate>,
 }
 struct Desk {
-    scan: Scan,
+    scans: Arc<Refresh>,
     decorate: fn(Snapshot) -> Result<Snapshot>,
-    state: Mutex<State>,
     host: String,
     origin: String,
 }
 impl Desk {
-    fn cache(&self) -> Arc<Cache> {
-        self.state.lock().unwrap().cache.clone()
-    }
-    // A refresh outlives the initiating HTTP connection. Other reads use the previous snapshot.
-    async fn refresh(self: &Arc<Self>) -> Result<()> {
-        let mut wait = {
-            let mut state = self.state.lock().unwrap();
-            if let Some(active) = &state.pending {
-                active.clone()
-            } else {
-                let (tx, rx) = watch::channel(None);
-                state.pending = Some(rx.clone());
-                let desk = self.clone();
-                let previous = state.cache.clone();
-                tokio::spawn(async move {
-                    let result = (desk.scan)().await.and_then(|mut db| {
-                        db.reconcile(&previous.db);
-                        Cache::new(db)
-                    });
-                    let mut guard = desk.state.lock().unwrap();
-                    let success = result.is_ok();
-                    if let Ok(next) = result {
-                        guard.cache = Arc::new(next);
-                    }
-                    guard.pending = None;
-                    tx.send_replace(Some(success));
-                });
-                rx
-            }
-        };
-        let success = *wait.wait_for(Option::is_some).await?;
-        ensure!(success == Some(true));
-        Ok(())
+    fn data(&self, progress: bool) -> Result<Vec<u8>> {
+        let mut live = self.scans.read();
+        live.snapshot = (self.decorate)(live.snapshot)?;
+        Ok(if progress {
+            let candidates = crate::routing::candidates(&live.snapshot, model::now());
+            serde_json::to_vec(&Progress { live, candidates })?
+        } else {
+            serde_json::to_vec(&live.snapshot)?
+        })
     }
     async fn handle<B>(self: Arc<Self>, req: Request<B>) -> Reply {
         let h = req.headers();
@@ -86,10 +51,16 @@ impl Desk {
             method,
             req.uri().path_and_query().map(|s| s.as_str()).unwrap_or(""),
         ) {
-            (&Method::GET, "/") => response(200, "text/html", self.cache().html.clone()),
+            (&Method::GET, "/") => response(
+                200,
+                "text/html",
+                report::page(&self.scans.read().snapshot, true, false),
+            ),
             (&Method::GET, "/healthz") => response(200, "text/plain", "CueUp"),
             (&Method::GET, "/favicon.ico") => error(204),
-            (&Method::GET, "/api/status") | (&Method::POST, "/api/refresh") => {
+            (&Method::GET, "/api/status")
+            | (&Method::POST, "/api/refresh")
+            | (&Method::GET | &Method::POST, "/api/live") => {
                 let refresh = method == Method::POST;
                 let action = if refresh { "refresh" } else { "status" };
                 let key = if h.contains_key("x-cueup") {
@@ -104,17 +75,44 @@ impl Desk {
                 {
                     return error(403);
                 }
-                if refresh && self.refresh().await.is_err() {
-                    return error(503);
+                let progress = req.uri().path() == "/api/live";
+                let target = if let Some(value) = h.get("x-cueup-device") {
+                    let Ok(id) = value.to_str() else {
+                        return error(400);
+                    };
+                    if !progress || !refresh || !model::id(id) || !one(h, "x-cueup-device", id) {
+                        return error(400);
+                    }
+                    Some(id)
+                } else {
+                    None
+                };
+                let only = if h.contains_key("x-cueup-part") {
+                    if target.is_none() || !one(h, "x-cueup-part", "projects") {
+                        return error(400);
+                    }
+                    Some(crate::collect::Part::Projects)
+                } else {
+                    None
+                };
+                if refresh {
+                    let Some(waits) = self.scans.start_parts(target, only) else {
+                        return error(404);
+                    };
+                    if !progress && Refresh::wait(waits).await.is_err() {
+                        return error(503);
+                    }
                 }
-                match (self.decorate)(self.cache().db.clone())
-                    .and_then(|db| Ok(serde_json::to_vec(&db)?))
-                {
-                    Ok(body) => response(200, "application/json", body),
+                match self.data(progress) {
+                    Ok(body) => response(
+                        if progress && refresh { 202 } else { 200 },
+                        "application/json",
+                        body,
+                    ),
                     Err(_) => error(503),
                 }
             }
-            (_, "/api/refresh") => error(405),
+            (_, "/api/refresh" | "/api/live") => error(405),
             _ => error(404),
         }
     }
@@ -142,18 +140,14 @@ fn error(code: u16) -> Reply {
     response(code, "text/plain", "")
 }
 
-pub async fn serve(listener: TcpListener, scan: Scan) -> Result<()> {
+pub async fn serve(listener: TcpListener, scans: Arc<Refresh>) -> Result<()> {
     let host = listener.local_addr()?.to_string();
-    let cache = Arc::new(Cache::new(scan().await?)?);
+    scans.start(None);
     let desk = Arc::new(Desk {
         origin: format!("http://{host}"),
         host,
-        scan,
+        scans,
         decorate: journal::decorate,
-        state: Mutex::new(State {
-            cache,
-            pending: None,
-        }),
     });
     let slots = Arc::new(Semaphore::new(64));
     eprintln!("CueUp http://{}/", desk.host);
@@ -212,7 +206,11 @@ pub async fn fetch(action: &str) -> Result<Snapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{iso, now};
+    use crate::{
+        collect::{Part, Update},
+        model::{iso, now},
+        refresh::Scan,
+    };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn desk(counter: Arc<AtomicUsize>) -> Arc<Desk> {
@@ -226,26 +224,23 @@ mod tests {
             ],
             runs: vec![],
         };
-        let cache = Arc::new(Cache::new(sample.clone()).unwrap());
-        let scan = Arc::new(move || -> BoxFuture<'static, Result<Snapshot>> {
+        let scan: Scan = Arc::new(move |_, _| {
             let iteration = counter.fetch_add(1, Ordering::Relaxed);
-            let mut db = sample.clone();
             Box::pin(async move {
                 tokio::task::yield_now().await;
-                ensure!(iteration == 0);
-                db.devices[0].sessions = Some(7);
-                Ok(db)
+                Update::Check {
+                    link: "local",
+                    check: if iteration == 0 { "cli" } else { "invalid" },
+                    sessions: Some(7),
+                    error: None,
+                }
             })
         });
         Arc::new(Desk {
-            scan,
+            scans: Refresh::with_scan(sample, vec![vec![Part::Check]], scan).unwrap(),
             decorate: Ok,
             host: ADDRESS.into(),
             origin: format!("http://{ADDRESS}"),
-            state: Mutex::new(State {
-                cache,
-                pending: None,
-            }),
         })
     }
     fn request(method: &str, path: &str) -> hyper::http::request::Builder {
@@ -309,6 +304,67 @@ mod tests {
         assert_eq!(n.load(Ordering::Relaxed), 0);
     }
     #[tokio::test]
+    async fn scoped_refresh_rejects_bad_targets_without_falling_back_to_all() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let desk = desk(n.clone());
+        let post = || {
+            request("POST", "/api/live")
+                .header("X-CueUp", "refresh")
+                .header("Origin", &desk.origin)
+        };
+        let header = "X-CueUp-Device";
+        for (req, status) in [
+            (
+                request("POST", "/api/live").header("X-CueUp", "refresh"),
+                403,
+            ),
+            (request("GET", "/api/live"), 403),
+            (
+                request("GET", "/api/live")
+                    .header("X-CueUp", "status")
+                    .header(header, "example"),
+                400,
+            ),
+            (post().header(header, ""), 400),
+            (post().header(header, "bad.id"), 400),
+            (
+                post().header(header, "example").header(header, "example"),
+                400,
+            ),
+            (post().header(header, "absent"), 404),
+            (post().header("X-CueUp-Part", "projects"), 400),
+            (
+                post()
+                    .header(header, "example")
+                    .header("X-CueUp-Part", "check"),
+                400,
+            ),
+            (
+                post()
+                    .header(header, "example")
+                    .header("X-CueUp-Part", "projects"),
+                404,
+            ),
+        ] {
+            assert_eq!(
+                desk.clone().handle(req.body(()).unwrap()).await.status(),
+                status
+            );
+        }
+        tokio::task::yield_now().await;
+        assert_eq!(n.load(Ordering::Relaxed), 0);
+        let reply = desk
+            .clone()
+            .handle(post().header(header, "example").body(()).unwrap())
+            .await;
+        assert_eq!(reply.status(), 202);
+        let body = reply.into_body().collect().await.unwrap().to_bytes();
+        let data: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(data["checks"][0]["pending"][0], "check");
+        assert_eq!(data["snapshot"]["schema"], 1);
+        assert!(data["snapshot"]["devices"][0].get("alias").is_none());
+    }
+    #[tokio::test]
     async fn coalesces_reads_and_preserves_last_success() {
         let n = Arc::new(AtomicUsize::new(0));
         let desk = desk(n.clone());
@@ -319,6 +375,6 @@ mod tests {
         assert_eq!((a.status(), b.status()), (StatusCode::OK, StatusCode::OK));
         assert_eq!(n.load(Ordering::Relaxed), 1);
         assert_eq!(desk.clone().handle(refresh()).await.status(), 503);
-        assert_eq!(desk.cache().db.devices[0].sessions, Some(7));
+        assert_eq!(desk.scans.read().snapshot.devices[0].sessions, Some(7));
     }
 }

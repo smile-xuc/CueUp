@@ -133,12 +133,15 @@ mod tests {
     fn only_explicit_one_shot_requests() {
         let rows = config::parse(
             br#"[{"name":"Lab","id":"lab","profile":"hermes","alias":"test","dispatch":true},
-          {"name":"PC","id":"pc","profile":"openclaw","alias":"test-pc"}]"#,
+          {"name":"PC","id":"pc","profile":"openclaw","alias":"test-pc"},
+          {"name":"House","id":"home","profile":"homeassistant","address":"10.0.0.42"}]"#,
         )
         .unwrap();
         assert!(!parse(&rows, &["plan", "pc"]).unwrap().send);
         for args in [
             &["send", "pc", "--confirm"][..],
+            &["plan", "home"],
+            &["send", "home", "--confirm"],
             &["send", "lab"],
             &["plan", "lab", "--confirm"],
             &["send", "lab", "--project", "bad;name", "--confirm"],

@@ -6,7 +6,58 @@
   const live = data.live === true && location.protocol === 'http:'
   $('pick').hidden = live
   let snapshot = display(data.snapshot)
-  const views = ['overview','schedules','devices','projects','activity']
+  let diagnostics=new Map(), sending=false, candidates=[]
+  let expanded='', planning=false, computeFilter='', agentFilter=''
+  const roles={coordinator:'总调度',worker:'工作机',observer:'仅观察',service:'只读服务'}
+  const computeLabels={cloud:'云端',lan:'局域网算力',unknown:'算力未标注'}
+  const parts={check:'连接',version:'版本',activity:'活动',schedules:'定时任务',projects:'项目'}
+  const causes={
+    timeout:'检查超时，请稍后重试。',ssh:'SSH 检查失败，请核对设备连接和登录权限。',
+    cli:'未找到可执行命令。',process:'未检测到助手进程。',listener:'未检测到 Gateway 端口监听。',
+    refused:'连接被拒绝，请检查网页服务是否在端口 8123 运行。',denied:'本机拒绝了连接，请检查 CueUp 的局域网权限。',
+    unreachable:'无法到达设备，请检查局域网连接。',connect:'连接失败，请核对设备地址和网络。',address:'设备地址不在私网范围内。',
+    request:'无法创建网页检查请求。',transport:'未能读取完整的网页响应。',auth:'访问网页清单需要授权，CueUp 不会自动登录。',
+    redirect:'网页清单返回了重定向，CueUp 未跟随。',http:'网页清单返回了异常状态。',too_large:'网页清单超过大小限制。',
+    manifest:'未读到有效的网页应用清单。',mismatch:'网页清单与 Home Assistant 不匹配，请核对设备地址。'
+  }
+  const elapsed=ms=>ms===0?'<1 ms':ms<1000?ms+' ms':(ms/1000).toFixed(2)+' 秒'
+  const exact=iso=>iso?new Date(iso).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'暂无'
+  const pending=id=>diagnostics.get(id)?.pending??[]
+  const expired=id=>Date.now()-Date.parse(diagnostics.get(id)?.checkedAt)>300000
+  function connection(d){
+    if(pending(d.id).includes('check'))return '检查中…'
+    if(expired(d.id))return '待刷新'
+    const ms=diagnostics.get(d.id)?.checkMs
+    return check[d.check]+(ms==null?'':' · '+elapsed(ms))
+  }
+  function recheck(id){
+    const busy=pending(id).includes('check')
+    const button=action(busy?'更新中…':'刷新这台设备',()=>requestLive(id),true)
+    button.classList.add('recheck')
+    button.disabled=busy
+    return button
+  }
+  function diagnostic(el,d){
+    if(!live)return
+    const info=diagnostics.get(d.id)
+    if(info){
+      const box=node('div','diagnostic')
+      box.append(pair('最近检查',exact(info.checkedAt)),pair('上次成功',exact(info.lastSuccessAt)))
+      const timings=Object.keys(parts).flatMap(key=>{
+        const ms=info[key+'Ms']
+        if(info.pending.includes(key))return [parts[key]+'更新中']
+        return ms==null?[]:[parts[key]+' '+elapsed(ms)]
+      })
+      if(timings.length)box.append(node('small','',timings.join(' · ')))
+      if(info.failed)box.append(node('p','warning','部分结果未通过校验，保留上次记录。'))
+      if(expired(d.id))box.append(node('p','warning','上次检查已超过 5 分钟，请重新检查。'))
+      if(info.error && !info.pending.includes('check'))box.append(node('p','warning',causes[info.error]??'检查失败，请稍后重试。'))
+      if(d.schedules?.some(g=>g.stale) && !info.pending.includes('schedules'))box.append(node('p','warning','部分定时任务信息已过期或无法读取。'))
+      el.append(box)
+    }
+    el.append(recheck(d.id))
+  }
+  const views = ['overview','schedules','devices','projects','records','activity']
   const firstTab = db => live || db.runs.some(r=>r.source==='monitor') || db.devices.some(d=>d.schedules) ? 'overview' :
     db.devices.some(d=>d.activity!==undefined) ? 'activity' : 'devices'
   let example=data.example, tab=firstTab(snapshot), selected='', project='', channel='', scheduler=''
@@ -43,9 +94,10 @@
     workView=view
     lastCheck=null
     render()
-    if(id && matchMedia('(max-width:850px)').matches)$('detail').scrollIntoView({block:'start'})
+    if(id)$('detail').scrollIntoView({block:matchMedia('(max-width:850px)').matches?'start':'nearest'})
   }
   if(location.hash==='#attention'){tab='projects';workView='attention'}
+  if(location.hash==='#migration')tab='schedules'
   if(location.hash==='#failures'){tab='schedules';$('condition').value='error'}
   if(views.includes(location.hash.slice(1)))tab=location.hash.slice(1)
   const clock=db=>live ? Date.now() : Date.parse(db.capturedAt)
@@ -80,20 +132,16 @@
     $('list').querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
     $('detail').scrollIntoView({block:'nearest'})
   }
-  function actions(device,lines,refresh=false){
+  function actions(device,lines,refresh=false,copyLabel='复制摘要'){
     const bar=node('div','actions')
-    if(live && refresh){
-      const update=action('刷新设备',()=>$('refresh').click(),true)
-      update.classList.add('recheck')
-      bar.append(update)
-    }
+    if(live && refresh)bar.append(recheck(device))
     bar.append(action('查看设备',()=>inspectDevice(device)))
-    const copy=action('复制摘要',async()=>{
+    const copy=action(copyLabel,async()=>{
       const text=lines.filter(Boolean).join('\n')
       try{
         await navigator.clipboard.writeText(text)
         copy.textContent='已复制'
-        setTimeout(()=>{copy.textContent='复制摘要'},2000)
+        setTimeout(()=>{copy.textContent=copyLabel},2000)
       }catch{
         const box=bar.querySelector('textarea')??node('textarea','copyText')
         box.readOnly=true
@@ -109,10 +157,12 @@
     bar.append(copy)
     return bar
   }
-  function icon(os) {
+  const isHome=d=>d.runtime==='Home Assistant'
+  function icon(os,home=false) {
     const host = node('span', 'icon')
     const screen = node('span', os === 'macOS' ? 'screen' : os === 'Windows' ? 'screen panes' : 'screen term')
     if (os === 'Linux') screen.textContent = '>_'
+    if(home){screen.className='house';screen.textContent=''}
     host.append(screen)
     host.setAttribute('aria-hidden','true')
     return host
@@ -128,18 +178,38 @@
       selected=key
       render()
       $('list').querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
-      if (matchMedia('(max-width:850px)').matches) $('detail').scrollIntoView({block:'nearest'})
+      if (matchMedia('(max-width:850px)').matches) $('detail').scrollIntoView({block:'start'})
     }
     return b
   }
   function detailDevice(d, db) {
     const matches = filter(db,d.id)
     const el = $('detail')
+    if(isHome(d)){
+      const info=diagnostics.get(d.id)
+      const message=d.check==='ha_web'?'已读取 Home Assistant 的网页应用清单。':
+        info?.pending.includes('check')?'正在核对网页应用清单。':expired(d.id)?'等待重新检查网页。':
+        info?.error?'':'未能确认网页应用。请核对局域网地址、服务端口和连接。'
+      el.append(node('div','kicker','智能家居 · 只读'),node('h2','',d.name),
+        pair('服务',d.runtime),pair('采集时状态',check[d.check]))
+      if(!live)el.append(pair('采集时间',time(db.capturedAt)))
+      diagnostic(el,d)
+      el.append(node('p','explain',message+'未登录，也未检查实体或自动化的状态。'),
+        node('small','','在 Home Assistant 中管理家居设备。CueUp 不向这台设备派单。'))
+      return
+    }
     el.append(node('div','kicker','设备详情'),node('h2','',d.name),
       pair('操作系统',d.os),pair('助手',d.runtime),pair('检查结果',check[d.check]))
+    if(d.node){
+      el.append(pair('设备职责',roles[d.node.role]),pair('CLI 版本',versionText(d)))
+      if(d.node.versionAt)el.append(pair('版本核对时间',exact(d.node.versionAt)))
+      if(d.node.role==='worker')el.append(pair('推理位置',computeLabels[d.node.compute]))
+      if(d.node.role==='coordinator')el.append(node('small','','默认只负责观察与调度。本机插件需单独启用，现有计划仍由原应用执行。'))
+    }
     if (d.sessions24h !== undefined) el.append(pair('24h 新会话',String(d.sessions24h)))
+    diagnostic(el,d)
     el.append(node('p','explain',evidence[d.check]))
-    if(d.activity===null)el.append(node('p','warning','活动读取失败，目前没有可用记录。'))
+    if(d.activity===null && !pending(d.id).includes('activity'))el.append(node('p','warning','活动读取失败，目前没有可用记录。'))
     if(d.activity){
       el.append(node('div','kicker',d.activity.stale?'上次活动 · 已过期':'近 24 小时有活动的会话'))
       if(!d.activity.groups.length)el.append(node('small','','未发现会话更新'))
@@ -155,6 +225,7 @@
       link.onclick=()=>showSchedules('',d.id)
       el.append(link)
     }
+    el.append(action('查看执行记录',()=>showRecords({device:d.id})))
     if (matches.length) {
       el.append(node('div','kicker','关联工作'))
       matches.forEach(r=>{
@@ -212,7 +283,7 @@
     detail.append(node('p','explain',origin+scope),node('small','','仅汇总数量、时间和状态，不显示正文、用户或会话标识。'))
     const jump=node('button','jump','查看设备 →')
     jump.onclick=()=>{tab='devices';selected=d.id;render()}
-    detail.append(jump)
+    detail.append(action('查看该入口记录',()=>showRecords({device:d.id,kind:'session',channel:active.channel})),jump)
   }
   function trend(m,full=false) {
     const chart=node('span',full?'trend full':'trend')
@@ -365,7 +436,8 @@
     for(const id of ['query','machine','condition'])$(id).value=''
     $('order').value='next'
   }
-  function showSchedules(condition='',device='',origin='',title=''){
+  function showSchedules(condition='',device='',origin='',title='',migration=false){
+    handoffOpen=migration
     resetFilters()
     filterChoices(snapshot)
     $('condition').value=condition
@@ -435,6 +507,7 @@
   }
   function renderSchedules(db){
     const now=clock(db), stats=scheduleSummary(db,now), all=scheduleRows(db,now)
+    migrationBoard(window.Desk.teamRows(db,now))
     const available=stats.sources>stats.missing
     const unknown=stats.total-stats.enabled-stats.paused-stats.complete
     $('heading').textContent='定时任务'
@@ -496,14 +569,167 @@
   for(const id of ['machine','order'])$(id).onchange=()=>renderSchedules(snapshot)
   $('condition').onchange=()=>{disclosures.clear();render()}
   $('clear').onclick=()=>showSchedules()
+  function versionText(d){
+    const report=diagnostics.get(d.id)
+    if(d.node?.version)return 'v'+d.node.version+(report?.versionFailed?' · 上次':'')
+    return pending(d.id).includes('version')?'读取版本中…':'版本待核实'
+  }
+  function currentWork(row,now){
+    const {d,running,signal,waiting,latest,enabled,role,failed}=row
+    if(role==='service')return [row.expired?'待刷新':check[d.check],'仅检查网页','service']
+    if(running.length)return [running[0].title,running.length+' 项执行中','active']
+    if(signal)return [channels[signal.channel]+' 会话进行中','未提供任务名','active']
+    if(waiting.length)return [waiting[0].project??waiting[0].title,'等回复 · 执行待确认','waiting']
+    if(row.expired || expired(d.id))return ['待刷新','状态已过期','quiet']
+    if(pending(d.id).includes('schedules') && !row.available)return ['正在读取计划','等待设备返回','quiet']
+    if(role==='coordinator')return ['协调与观察',row.available?'本机已启用 '+enabled.length+' 项计划':'默认不接单','lead']
+    if(d.link==='unknown')return ['连接未确认','查看设备详情','waiting']
+    if(failed.length)return ['上次失败 '+failed.length+' 项',failed[0].title,'attention']
+    if(row.stale)return ['部分信息过期','需重新检查','waiting']
+    if(!row.available && !latest)return ['任务未接入',check[d.check],'quiet']
+    return ['未见运行记录',latest?channels[latest.channel]+' · '+moment(latest.lastAt,now):check[d.check],'quiet']
+  }
+  function cell(title,note,cls=''){
+    const el=node('span','crew-cell '+cls)
+    el.append(node('strong','',title),node('small','',note))
+    el.title=[title,note].filter(Boolean).join(' · ')
+    return el
+  }
+  function teamDetails(row,now){
+    const box=node('div','crew-detail')
+    const {d,running,waiting,done,upcoming,failed}=row
+    const item=(j,when)=>{
+      const button=node('button','work-entry')
+      button.append(node('span','',when),node('span','',j.title))
+      button.onclick=()=>j.id?showWork('all',j.id,j.project??''):showSchedules('',d.id,j.source,j.title)
+      return button
+    }
+    function group(label,entries,empty){
+      const section=node('div','crew-group')
+      section.append(node('strong','',label+' · '+entries.length))
+      if(entries.length)section.append(...entries)
+      else section.append(node('p','',empty))
+      box.append(section)
+    }
+    group('正在执行与待跟进',[...running.map(j=>item(j,'执行中')),...waiting.map(j=>item(j,'等回复')),
+      ...failed.map(j=>item(j,'上次失败'))],row.signal?'会话报告运行中，未提供任务名。':'没有可核实的运行记录。')
+    group('今日成功的计划',done.map(j=>item(j,hm(j.successAt))),'暂无可核实的成功记录。')
+    group('后续计划',upcoming.map(j=>item(j,moment(j.nextAt,now)+(j.source==='codex'?' 预计':''))),'没有可核实的下次运行时间。')
+    const foot=node('div','crew-foot')
+    foot.append(node('small','','今日按本机自然日统计成功的计划项，同项只列一次。来源时间为运行记录时间，未覆盖全部历史。'))
+    const buttons=node('div','actions')
+    buttons.append(action('设备详情',()=>inspectDevice(d.id)),action('执行记录',()=>showRecords({device:d.id})))
+    if(d.schedules?.length)buttons.append(action('所有计划',()=>showSchedules('',d.id)))
+    if(live)buttons.append(recheck(d.id))
+    foot.append(buttons)
+    box.append(foot)
+    return box
+  }
+  function renderRouting(rows){
+    const el=$('routing')
+    el.replaceChildren()
+    if(!planning || !live)return
+    const controls=node('div','route-controls')
+    controls.append(node('strong','','建议工作机'))
+    const select=(label,items,value,fn)=>{
+      const input=node('select')
+      input.setAttribute('aria-label',label)
+      for(const [key,name] of items)input.add(new Option(name,key))
+      input.value=value
+      input.onchange=()=>{fn(input.value);update()}
+      controls.append(input)
+    }
+    select('选择主 Agent',[['','全部 Agent'],['Hermes','Hermes'],['OpenClaw','OpenClaw']],agentFilter,v=>agentFilter=v)
+    const computeKnown=candidates.some(c=>c.compute && c.compute!=='unknown')
+    if(!computeKnown)computeFilter=''
+    else select('选择算力',[['','不限算力'],['lan','仅局域网算力'],['cloud','仅云端']],computeFilter,v=>computeFilter=v)
+    const result=node('div','route-list')
+    result.setAttribute('role','status')
+    function update(){
+      result.replaceChildren()
+      const choices=candidates.filter(c=>(!computeFilter||c.compute===computeFilter) && (!agentFilter||c.runtime===agentFilter))
+      for(const c of choices){
+        const row=rows.find(r=>r.d.id===c.id && r.role==='worker')
+        if(!row || expired(c.id) || row.expired)continue
+        const b=node('button','route-choice')
+        const info=[c.running && '有运行信号',c.waiting && c.waiting+' 项等回复',c.dueSoon && '15 分钟内有 '+c.dueSoon+' 项计划',c.partial && '信息不全'].filter(Boolean)
+        b.append(node('strong','',row.d.name+' · '+row.d.runtime),node('small','',(computeKnown?computeLabels[c.compute]+' · ':'')+(info.join(' · ')||'未见排队或运行信号')))
+        b.onclick=()=>inspectDevice(c.id)
+        result.append(b)
+      }
+      if(!result.childElementCount)result.append(node('p','',computeFilter==='lan'?'没有已声明局域网算力且符合条件的工作机。不会改派到云端或本机。':'没有符合条件的工作机。请核对连接状态和派单授权。'))
+    }
+    update()
+    const local=rows.filter(r=>r.role==='coordinator')
+    const list=node('div','local-plans')
+    for(const row of local){
+      const b=node('button','see',row.d.name+' · '+(row.available?'查看本机 '+row.enabled.length+' 项已启用计划':'查看本机详情')+' →')
+      b.onclick=()=>row.available?showSchedules('enabled',row.d.id):inspectDevice(row.d.id)
+      list.append(b)
+    }
+    el.append(controls,result,node('p','','按已知运行负载、数据完整性和近期计划排序。派单需单独确认。算力调度仍在规划中。'),list)
+    if(local.some(r=>r.enabled.length))list.append(action('迁移评估与交接清单',()=>{showSchedules('','','','',true);$('handoff').scrollIntoView({block:'nearest'})}))
+  }
+  function renderTeam(db,now,info){
+    const board=$('team')
+    const rows=window.Desk.teamRows(db,now)
+    const lead=rows.find(r=>r.role==='coordinator')
+    const workers=rows.filter(r=>r.role==='worker')
+    const completed=rows.reduce((n,r)=>n+r.done.length,0)
+    const current=rows.reduce((n,r)=>n+r.running.length,0)
+    const parts=[lead && lead.d.name+' 负责调度',workers.length && workers.length+' 台工作机',current && current+' 项执行中',
+      info.expired?'记录已过期':rows.some(r=>r.available)?'今日成功 '+completed+' 项计划':'',hm(db.capturedAt)+' 更新']
+    $('caption').textContent=parts.filter(Boolean).join(' · ')
+    $('mode').classList.toggle('live-team',live)
+    if(live){
+      const button=action(planning?'收起调度建议':'调度建议',()=>{planning=!planning;render();$('count').querySelector('button')?.focus({preventScroll:true})})
+      button.setAttribute('aria-expanded',String(planning))
+      button.setAttribute('aria-controls','routing')
+      $('count').append(button)
+    }
+    renderRouting(rows)
+    const header=node('div','crew-grid crew-head')
+    for(const title of ['设备 / 职责','主 Agent / 版本','当前工作','今日成功','接下来',''])header.append(node('span','',title))
+    board.replaceChildren(header)
+    for(const row of rows){
+      const {d,role,done,upcoming}=row
+      const service=role==='service', next=upcoming[0]
+      const b=node('button','crew-grid crew-row')
+      const identity=node('span','crew-id')
+      const status=row.expired||expired(d.id)?'待刷新':links[d.link]
+      const statusClass=status==='待刷新'?'unknown':d.link
+      identity.append(icon(d.os,service),cell(d.name,roles[role]+' · '+status,'crew-host '+statusClass))
+      const agent=cell(d.runtime,service?'无 Agent':versionText(d),'crew-agent')
+      const [title,note,kind]=currentWork(row,now)
+      const currentCell=cell(title,note,'crew-now '+kind)
+      const empty=service?'不适用':row.expired||row.stale?'待刷新':row.available?'暂无记录':'未接入'
+      const success=done.length?cell(done.length+' 项'+(row.stale?' · 部分':''),done[0].title,'crew-done has-done'):
+        cell(row.available && role==='coordinator'?'未上报':empty,'','crew-done quiet')
+      const following=next?cell(moment(next.nextAt,now)+(next.source==='codex'?' 预计':''),next.title,'crew-next'):
+        cell(row.available?'暂无时间':empty,'','crew-next quiet')
+      const open=expanded===d.id && !service
+      const arrow=node('span','crew-arrow',service?'›':open?'−':'+')
+      arrow.setAttribute('aria-hidden','true')
+      for(const [field,label] of [[currentCell,'当前'],[success,'今日成功'],[following,'接下来']])field.dataset.label=label
+      b.append(identity,agent,currentCell,success,following,arrow)
+      if(!service)b.setAttribute('aria-expanded',String(open))
+      b.onclick=()=>{
+        if(service)return inspectDevice(d.id)
+        expanded=open?'':d.id
+        render()
+        $('team').querySelectorAll('.crew-row')[rows.indexOf(row)]?.focus({preventScroll:true})
+      }
+      board.append(b)
+      if(open && !service)board.append(teamDetails(row,now))
+    }
+  }
   function renderOverview(db) {
     const home=$('home')
     const now=clock(db), info=window.Desk.overview(db,now)
     const device=id=>db.devices.find(d=>d.id===id)
-    $('heading').textContent='工作总览'
-    $('caption').textContent='检查于 '+time(db.capturedAt)+(info.expired?' · 设备状态待刷新':
-      info.sessions===null?'':' · 近 24 小时有 '+info.sessions+(info.limited?'+':'')+' 个会话更新'+(info.missing?'，'+info.missing+' 台未更新':''))
+    $('heading').textContent='团队总览'
     $('count').replaceChildren()
+    renderTeam(db,now,info)
     const go=(view,id='',scope='')=>{
       if(view==='projects')return showWork('all',id,scope)
       selected=id
@@ -511,7 +737,7 @@
       channel=''
       tab=view
       render()
-      if(id && matchMedia('(max-width:850px)').matches)$('detail').scrollIntoView({block:'start'})
+      if(id)$('detail').scrollIntoView({block:matchMedia('(max-width:850px)').matches?'start':'nearest'})
     }
     function panel(title,caption,view){
       const card=node('section','panel')
@@ -537,12 +763,12 @@
         b.onclick=()=>go('projects',r.id,p.project)
         const title=node('span','itemtitle')
         title.append(node('strong','',r.title),node('small','',device(r.device).name+
-          (m?.lastInputAt?' · 输入 '+time(m.lastInputAt):'')))
+          (m?.lastInputAt?' · 输入 '+time(m.lastInputAt):'')+failedSummary(m)))
         b.append(title,m?.buckets && !old?trend(m):node('span','col',m && !old?m.calls24h+' 次调用':'—'),
           old?pill('已过期','stale'):pill(state[r.state],r.state))
         projects.append(b)
       }
-      if(p.total)projects.append(node('p','metric-note','24h · '+p.calls+' 次调用，'+p.failed+' 次失败'+(p.missing?' · 已排除缺失组':'')+' · 点开查看时段'))
+      if(p.total)projects.append(node('p','metric-note','24h · '+p.calls+' 次调用，'+p.failed+' 次失败'+(p.missing?' · 已排除缺失组':'')+' · 点开查看原因与明细'))
     }
     if(!info.projects.length)projects.append(node('p','muted','接入项目指标后，可以在这里查看输入更新和调用记录。'))
     const tasks=panel('任务与回执','查看记录','projects')
@@ -557,15 +783,6 @@
     }
     if(!jobs.length)tasks.append(node('p','muted','暂无任务回执。通过管理机派单后，状态会在这里更新。'))
     left.append(projects)
-    const machines=panel('设备与助手','查看设备','devices')
-    for(const d of info.devices){
-      const b=node('button','summary-row')
-      const title=node('span','itemtitle')
-      title.append(node('strong','',device(d.id).name),node('small','',d.runtime+' · '+check[d.check]))
-      b.append(icon(device(d.id).os),title,pill(info.expired?'待刷新':links[d.link],d.link))
-      b.onclick=()=>go('devices',d.id)
-      machines.append(b)
-    }
     const activity=panel('最近活动','全部入口','activity')
     const rows=activityRows(db).filter(r=>!r.device.activity.stale && !info.expired)
     for(const g of rows.slice(0,3)){
@@ -577,7 +794,7 @@
       activity.append(b)
     }
     if(!rows.length)activity.append(node('p','muted','暂无可用的近期活动。'))
-    right.append(machines,tasks,activity)
+    right.append(tasks,activity)
     home.replaceChildren(left,right)
   }
   function markChecked(r,value){
@@ -605,8 +822,8 @@
       bar.append(b)
     }
     $('workHint').textContent=workView==='reviewed'?'这里只记录你核对过的回复。核对标记不改变任务的验收状态。':
-      workView==='attention'?'每条记录只计一次。包括待处理、待核实、待验收的任务，以及有延迟、失败、过期或缺失的项目监测。':
-      '点击记录查看依据和下一步。定时任务的失败单独统计。'
+      workView==='attention'?'每条记录只计一次。包括待处理、待核实、待验收的任务，以及有延迟、未确认恢复、过期或缺失的项目监测。':
+      '选中项目查看失败原因与下一步。同路后续已成功的历史失败不计入待关注。'
     const message=$('workFeedback')
     const r=queue.all.find(r=>r.id===lastCheck && r.state==='review')
     message.hidden=!r
@@ -618,12 +835,249 @@
         action(done?'撤销':'重新标记',()=>markChecked(r,!done)))
     }
   }
+  const failedLanes=m=>(m?.lanes??[]).filter(l=>l.failed)
+  function failedSummary(m){
+    if(!m?.failed24h)return ''
+    const codes=failedLanes(m).map(l=>l.code)
+    return ' · '+(codes.length?codes.join('、')+' · ':'')+m.failed24h+' 次失败'
+  }
+  function duration(e){
+    if(!e.finishedAt)return e.state==='running'?'尚未结束':'未记录结束'
+    const ms=Date.parse(e.finishedAt)-Date.parse(e.startedAt)
+    return ms<1000?'不足 1 秒':Math.round(ms/1000)+' 秒'
+  }
+  const relativeTime=(start,at)=>exact(start).slice(0,-8)===exact(at).slice(0,-8)?exact(at).slice(-8):exact(at)
+  const callTime=e=>exact(e.startedAt)+(e.finishedAt?' → '+relativeTime(e.startedAt,e.finishedAt):'')
+  function monitorDetails(el,r,d){
+    const m=r.metrics,stale=r.state==='stale'
+    const summary=[],lanes=m?.lanes??[]
+    const specific=lane=>showRecords({device:d.id,kind:'call',run:r.id,lane:lane.code})
+    if(m)summary.push('近 24 小时 '+m.calls24h+' 次调用，'+m.failed24h+' 次失败。')
+    if(m?.failed24h && !lanes.length){
+      const note='来源只提供失败合计，未提供分路或具体原因。请在来源设备按失败时段核对调用记录。'
+      el.append(node('p','explain',note))
+      summary.push(note)
+    }
+    const failures=failedLanes(m).map(l=>({lane:l,...window.Desk.incident(l)}))
+    failures.sort((a,b)=>Number(a.recovered)-Number(b.recovered) || Date.parse(b.last?.startedAt)-Date.parse(a.last?.startedAt))
+    for(const {lane,last,successes,recovered,reason,instruction,next} of failures){
+      const box=node('div','incident'+(recovered&&!stale?' resolved':''))
+      const title=lane.code+' · '+lane.failed+' 次失败'
+      const status=stale?'历史记录':recovered?'后续已成功':'恢复未确认'
+      const head=node('div','incident-head')
+      head.append(node('strong','',title),pill(status,stale?'stale':recovered?'recovered':'failed'))
+      box.append(head)
+      summary.push(title+' · '+status)
+      const line=(text,cls='')=>{box.append(node('p',cls,text));summary.push(text)}
+      if(last){
+        line((lane.failed>1?'最近一次 · ':'')+reason,'cause')
+        line(callTime(last)+' · '+duration(last)+' · 尝试 '+last.attempts+' 次','stamp')
+        if(successes.length){
+          const times=successes.slice(-3).reverse().map(e=>relativeTime(last.startedAt,e.startedAt))
+          line('同路随后成功 '+successes.length+' 次 · '+times.join('、')+(successes.length>3?' 等':''),'proof')
+        }
+      }else line('近期明细没有覆盖失败的调用，原因和时间无法确认。')
+      const latest=lane.events[0]
+      if(last && latest && latest!==last && !['ok','failed'].includes(latest.state)){
+        line('最近一次 · '+exact(latest.startedAt)+' · '+window.Desk.eventLabels[latest.state]+'（独立记录）','hint')
+      }
+      box.append(node('strong','','下一步'))
+      line(stale?'先刷新监测，确认当前结果。':next)
+      if(last)line(instruction,'hint')
+      if(lane.events.length)box.append(action('查看 '+lane.code+' 记录',()=>specific(lane),true))
+      el.append(box)
+    }
+    const advice=workAdvice(r)
+    const bar=actions(d.id,[r.title,r.project+' · '+d.name,state[r.state],m && '采集于 '+exact(m.asOf),...summary,
+      ...(!failures.length || r.state==='delayed'?advice??[]:[])],false,'复制排查摘要')
+    if(live){
+      const busy=pending(d.id).includes('projects')
+      const refresh=action(busy?'监测刷新中…':'只刷新监测',()=>requestLive(d.id,true),true)
+      refresh.disabled=busy
+      bar.prepend(refresh)
+    }
+    el.append(bar)
+    if(!lanes.length)return
+    const table=$('laneBoard')
+    table.hidden=false
+    table.className='lanes'
+    table.append(node('strong','',d.name+' · 近 24 小时分路明细'+(stale?'（已过期）':'')))
+    for(const lane of lanes){
+      const e=lane.events[0]
+      const b=node('button','lane')
+      const recovered=lane.failed && !stale && window.Desk.incident(lane).recovered
+      const late=!lane.lastInputAt || Date.parse(m.asOf)-Date.parse(lane.lastInputAt)>m.windowMinutes*60000
+      b.append(node('strong','',lane.code),node('span','',lane.calls+' 次调用 · '+lane.failed+' 失败'),
+        node('span','',late?'输入延迟':e?window.Desk.eventLabels[e.state]:'暂无明细'),node('span','','›'))
+      b.classList.toggle('warn',(!!lane.failed && !recovered)||late)
+      b.classList.toggle('restored',!!recovered && !late)
+      b.disabled=!lane.events.length
+      b.onclick=()=>specific(lane)
+      table.append(b)
+    }
+    table.append(node('small','','右侧显示最近记录或输入延迟。点选分路查看时间和结果。'))
+    if(lanes.some(l=>l.events.some(e=>['ready','rejected'].includes(e.state))))table.append(node('small','','已就绪、已拒绝均按来源状态展示，单独列出，不计入调用成功或失败。'))
+  }
+  const recordKinds={call:'项目调用',job:'计划结果',receipt:'派单回执',session:'会话活动'}
+  let recordFilter={}, recordLimit=60
+  function showRecords(filters={}){
+    recordFilter=filters
+    recordLimit=60
+    tab='records'
+    render()
+    $('records').scrollIntoView({block:'nearest'})
+  }
+  function renderRecords(db){
+    const el=$('recordBoard'), f=recordFilter
+    const names=new Map(db.devices.map(d=>[d.id,d.name]))
+    const all=window.Desk.executionRows(db,clock(db))
+    const entries=all.filter(row=>(!f.kind||row.kind===f.kind) && (!f.device||row.device===f.device) &&
+      (!f.run||row.run?.id===f.run) && (!f.lane||row.lane?.code===f.lane) && (!f.bad||row.bad) &&
+      (!f.channel||row.channel===f.channel))
+    $('heading').textContent='执行记录'
+    $('caption').textContent='近 24 小时 · 按时间倒序，点开查看来源。会话更新和收到回执不代表任务成功。'
+    $('count').replaceChildren(node('strong','',entries.length),node('span','','条可见记录'))
+    const filters=node('div','record-filters')
+    const select=(key,label,items)=>{
+      const input=node('select')
+      input.setAttribute('aria-label',label)
+      input.add(new Option(label,''))
+      for(const [id,name] of items)input.add(new Option(name,id))
+      input.value=f[key]||''
+      input.onchange=()=>{
+        if(key!=='channel')delete f.channel
+        if(key==='device'||key==='kind'){delete f.run;delete f.lane}
+        f[key]=input.value
+        showRecords(f)
+        el.querySelector('select[aria-label="'+label+'"]')?.focus({preventScroll:true})
+      }
+      filters.append(input)
+    }
+    select('device','全部设备',names)
+    select('kind','全部类型',Object.entries(recordKinds))
+    if(f.kind==='session')select('channel','全部入口',Object.entries(channels))
+    const toggle=action('仅看失败或中断',()=>showRecords({...f,bad:!f.bad}))
+    toggle.setAttribute('aria-pressed',String(!!f.bad))
+    filters.append(toggle,action('重置筛选',()=>showRecords()))
+    el.replaceChildren(filters)
+    if(f.run){
+      const r=db.runs.find(r=>r.id===f.run)
+      const focus=node('div','record-context')
+      focus.append(node('strong','',(r?.title??'项目')+' · '+f.lane))
+      if(r)focus.append(action('返回项目详情',()=>showWork('all',r.id,r.project)))
+      el.append(focus)
+    }
+    const list=node('section','records')
+    list.setAttribute('aria-label','按时间排列的记录')
+    for(const row of entries.slice(0,recordLimit)){
+      const {event,kind,device,run,job,status,bad}=row
+      const b=node('button','record')
+      const timeLabel=kind==='call'?'开始':kind==='receipt'?'回执':kind==='job'?'运行记录':'会话更新'
+      const detail=[row.origin]
+      if(kind==='session')detail.push('会话信号')
+      if(event){
+        if(event.finishedAt)detail.push(relativeTime(event.startedAt,event.finishedAt)+' 结束')
+        detail.push(duration(event),'尝试 '+event.attempts+' 次')
+        if(bad)detail.push(window.Desk.failureReasons[event.reason??'unknown'][0])
+        if(event.state==='rejected')detail.push('来源已拒绝，需在原机核对原因')
+        if(event.state==='ready')detail.push('来源已就绪，未确认执行结果')
+      }
+      if(row.stale)detail.push('数据已过期')
+      b.append(cell(exact(row.at),timeLabel,'record-time'),cell(names.get(device),recordKinds[kind],'record-source'),
+        cell(row.title,detail.filter(Boolean).join(' · '),'record-info'),
+        pill(status,bad?'failed':status==='成功'?'current':event?.state==='rejected'?'waiting':kind==='session'?'quiet':'local'),node('span','crew-arrow','›'))
+      b.onclick=()=>{
+        if(job)showSchedules('',device,job.source,job.title)
+        else if(run)showWork('all',run.id,run.project)
+        else{tab='activity';channel=row.channel;selected=device+':'+channel;render()}
+        if(!run)$('heading').scrollIntoView({block:'nearest'})
+      }
+      list.append(b)
+    }
+    if(!entries.length)list.append(node('p','empty','当前筛选下没有可显示的记录。可重置筛选或刷新来源。'))
+    el.append(list)
+    if(entries.length>recordLimit)el.append(action('再显示 60 条',()=>{recordLimit+=60;renderRecords(db)}))
+    const shown=db.runs.flatMap(r=>r.metrics?.lanes??[])
+    const limited=shown.some(l=>l.events.length<l.calls)||db.devices.some(d=>d.activity?.limited || d.activity?.timeline && d.activity.timeline.reduce((n,g)=>n+g.count,0)<d.activity.groups.reduce((n,g)=>n+g.count,0))
+    el.append(node('p','metric-note',(limited?'部分来源仅提供近期明细。':'')+
+      '计划仅含来源保留的最近结果与上次成功，派单显示最新回执，会话按入口和时间汇总。各类记录可能来自同一任务，条数不能相加作为完成量。'))
+  }
+  let handoffOpen=location.hash==='#migration'
+  const assessments=new Map()
+  function migrationBoard(rows){
+    const plans=rows.filter(r=>r.role==='coordinator').flatMap(r=>r.enabled)
+    const panel=$('handoff')
+    panel.hidden=!plans.length && !handoffOpen
+    panel.replaceChildren()
+    if(!plans.length){
+      if(handoffOpen)panel.append(node('p','', '当前没有可评估的本机计划。请核对计划来源和采集时间。'))
+      return
+    }
+    const title=node('button','handoff-toggle')
+    title.append(node('strong','','迁移评估与交接清单 · '+plans.length+' 项本机计划'),
+      node('span','',handoffOpen?'收起 −':'展开 +'))
+    title.setAttribute('aria-expanded',String(handoffOpen))
+    title.onclick=()=>{handoffOpen=!handoffOpen;render();panel.firstChild.focus({preventScroll:true})}
+    panel.append(title)
+    if(!handoffOpen)return
+    panel.append(node('p','', '已保留所有原计划。仅对照依赖和交接步骤，不改动任何机器。勾选只在本页有效，可复制保存。'))
+    const grid=node('div','handoff-grid')
+    for(const job of plans){
+      const {service,needs,steps}=window.Desk.migrationPlan(job)
+      const key=JSON.stringify([job.device,job.source,job.title,job.rate,needs,plans.indexOf(job)])
+      if(!assessments.has(key))assessments.set(key,{target:'',progress:new Map()})
+      const state=assessments.get(key)
+      const card=node('div','handoff-card')
+      const label=scheduleNames[job.source]+' · '+cadence(job.rate)
+      const next=job.nextAt?'下次'+(job.source==='codex'?'预计':'')+' '+time(job.nextAt):'下次时间未提供'
+      const note=service?'优先核对同系统的工作机':job.needs?.includes('thread')?'建议保留对话入口，只交接执行步骤':'待核对执行环境'
+      const dependency=needs.join(' · ')||'未报告依赖，需人工核对'
+      card.append(node('small','',label),node('strong','',job.title),node('small','',next),node('p','',note),node('p','depends',dependency))
+      const targets=candidates.map(c=>rows.find(r=>r.d.id===c.id && r.role==='worker' &&
+        !expired(c.id) && !r.expired && !pending(c.id).includes('check') && (!service||r.d.os==='macOS'))).filter(Boolean)
+      const choose=node('select')
+      choose.setAttribute('aria-label',job.title+' 的评估目标')
+      choose.add(new Option(targets.length?'选择评估目标':live?'暂无已授权且可达的候选机':'离线报告 · 待核对',''))
+      for(const {d} of targets)choose.add(new Option(d.name+' · '+d.runtime,d.id))
+      choose.disabled=!targets.length
+      choose.value=targets.some(r=>r.d.id===state.target)?state.target:''
+      choose.onchange=()=>{state.target=choose.value;listSteps()}
+      const list=node('div','steps')
+      const footer=node('div')
+      card.append(choose,list,footer)
+      function listSteps(){
+        const target=choose.value
+        if(!state.progress.has(target))state.progress.set(target,new Set())
+        const marked=state.progress.get(target)
+        const progress=node('strong')
+        list.replaceChildren(progress)
+        function update(){
+          progress.textContent='已核对 '+marked.size+' / '+steps.length+' 项'
+          const lines=[job.title,job.deviceName+' · '+label,next,'保留原计划 · 未切换',note,dependency,'评估目标 · '+(target?choose.selectedOptions[0].textContent:'待确定'),
+            ...steps.map((s,i)=>(marked.has(i)?'[x] ':'[ ] ')+s)]
+          footer.replaceChildren(actions(job.device,lines,false,'复制交接清单'))
+        }
+        steps.forEach((text,i)=>{
+          const entry=node('label'),box=node('input')
+          box.type='checkbox'
+          box.checked=marked.has(i)
+          box.onchange=()=>{if(box.checked)marked.add(i);else marked.delete(i);update()}
+          entry.append(box,node('span','',text))
+          list.append(entry)
+        })
+        update()
+      }
+      listSteps()
+      grid.append(card)
+    }
+    panel.append(grid,node('p','','候选机仅通过连接与派单授权检查。工具、文件和结果回传仍须逐项确认。'))
+  }
   function detailRun(r,d) {
     const el = $('detail')
     const monitor=r.source==='monitor', m=r.metrics, advice=workAdvice(r)
     const done=isChecked(r)
     el.append(node('div','kicker',(r.project??'待归属')+' · '+d.name),node('h2','',r.title))
-    if(advice){
+    if(advice && !(monitor && m?.lanes && ['recovered','errors'].includes(r.state))){
       const box=node('div','advice')
       box.append(node('strong','',done?'已在本地核对':'为什么需要关注'),node('p','',done?'已从待关注中移除，原始回执保持不变。':advice[0]))
       if(!done){
@@ -634,19 +1088,26 @@
       el.append(box)
     }
     if(monitor){
-      if(m)el.append(pair('近 '+m.windowMinutes+' 分钟有更新',m.fresh+' / '+m.total),
-        pair('最近输入',m.lastInputAt?time(m.lastInputAt):'暂无'),
-        pair('最近一次结束',m.lastFinishedAt?time(m.lastFinishedAt):'暂无'),
-        pair('24h 调用记录',String(m.calls24h)),pair('其中失败',String(m.failed24h)),
-        pair('采集时间',time(m.asOf)))
+      monitorDetails(el,r,d)
+      if(m){
+        const stats=node('div','monitor-stats')
+        stats.append(pair('近 '+m.windowMinutes+' 分钟更新',m.fresh+' / '+m.total),
+          pair('24h 调用',String(m.calls24h)),pair('其中失败',String(m.failed24h)),
+          pair('最近输入',m.lastInputAt?time(m.lastInputAt):'暂无'),
+          pair('最近结束',m.lastFinishedAt?time(m.lastFinishedAt):'暂无'),
+          pair('采集时间',time(m.asOf)))
+        el.append(stats)
+      }
       if(m?.buckets)el.append(node('small','','近 24 小时调用 · 每 4 小时一组'),trend(m,true),
         node('small','','下方为时段开始时间，橙色表示该时段有失败。'))
     }else{
       el.append(pair('发起入口',source[r.source]),pair('任务状态',state[r.state]))
     }
+    if(!monitor && r.startedAt)el.append(pair('发起时间',exact(r.startedAt)),pair('回执时间',exact(r.recordedAt)))
     if(r.evidence)el.append(node('p','explain',r.evidence))
+    if(monitor)return
     const bar=actions(d.id,[r.title,(r.project??'待归属')+' · '+d.name,
-      source[r.source]+' · '+state[r.state],m && '采集于 '+time(m.asOf),...(advice??[])],monitor)
+      source[r.source]+' · '+state[r.state],...(advice??[])])
     if(r.state==='review'){
       bar.prepend(action(done?'撤销核对':'标记已核对',()=>markChecked(r,!done),!done))
       el.append(node('small','',persistent?'仅在此浏览器记录核对标记，不会自动验收。':'核对标记仅在当前页面生效，不会自动验收。'))
@@ -654,24 +1115,26 @@
     el.append(bar)
   }
   function checkAge(){
-    $('age').hidden=!live || Date.now()-Date.parse(snapshot.capturedAt)<=300000
+    $('age').hidden=!live || !(Date.now()-Date.parse(snapshot.capturedAt)>300000 || snapshot.devices.some(d=>expired(d.id)))
   }
   function render() {
     checkAge()
+    if(live)progress()
     const db = {...snapshot,runs:projectRows(snapshot,clock(snapshot))}
     if (project!=='' && !db.runs.some(r=>r.project===project)) project=''
     const runs=filter(db,'',project), queue=workQueue(runs,checked)
     const stats = summary(db,runs), hardware = tab==='devices'
     for(const id of views)$(id).setAttribute('aria-pressed',String(tab===id))
-    const path=tab==='projects'&&workView==='attention'?'attention':tab==='schedules'&&$('condition').value==='error'?'failures':tab
+    const path=tab==='projects'&&workView==='attention'?'attention':tab==='schedules'&&handoffOpen?'migration':tab==='schedules'&&$('condition').value==='error'?'failures':tab
     if(live && (location.hash || tab!=='overview') && location.hash!=='#'+path)history.replaceState(null,'','#'+path)
     $('refresh').hidden=!live
     $('timer').hidden=!live
     $('notice').hidden=true
     $('channel').hidden=true
+    $('mode').classList.remove('live-team')
     $('mode').textContent=example?'离线示例  /  虚构设备与任务':live?'我的设备  /  只读检查':'本地快照  /  采集时状态'
     $('heading').textContent=hardware?'设备概览':'项目进展'
-    $('caption').textContent=hardware?'查看每台电脑的连接情况和助手状态。':db.runs.length?'沿着同一个项目，查看不同设备上的工作与交付。':'这份快照只包含设备检查结果。'
+    $('caption').textContent=hardware?'查看设备连接、助手和服务的检查结果。':db.runs.length?'沿着同一个项目，查看不同设备上的工作与交付。':'这份快照只包含设备检查结果。'
     $('workFilters').hidden=tab!=='projects'
     if(tab==='projects'){
       renderWorkFilters(queue)
@@ -685,10 +1148,12 @@
       }else if(metrics.length && runs.every(r=>r.source==='monitor' && r.project===runs[0].project)){
         const sum=k=>metrics.reduce((n,m)=>n+m[k],0)
         const coverage=metrics.length<runs.length?' · 部分数据缺失':''
-        $('caption').textContent=runs[0].project+' · '+sum('fresh')+' / '+sum('total')+' 路有更新 · 24h 共 '+sum('calls24h')+' 条调用，'+sum('failed24h')+' 条失败'+coverage
+        const recovered=metrics.flatMap(failedLanes).filter(l=>window.Desk.incident(l).recovered).reduce((n,l)=>n+l.failed,0)
+        const outcome=recovered?'（'+(recovered===sum('failed24h')?'同路后续均已成功':recovered+' 条同路后续已成功')+'）':''
+        $('caption').textContent=runs[0].project+' · '+sum('fresh')+' / '+sum('total')+' 路有更新 · 24h 共 '+sum('calls24h')+' 条调用，'+sum('failed24h')+' 条失败'+outcome+coverage
       }
     }
-    $('date').textContent=example?'示例内容，与实际设备无关':'采集于 '+new Date(db.capturedAt).toLocaleString('zh-CN',{hour12:false})+(live?($('auto').checked?' · 页面可见时每分钟刷新':' · 手动刷新'):' · 离线报告')
+    $('date').textContent=example?'示例内容，与实际设备无关':(live?'最近更新 ':'采集于 ')+new Date(db.capturedAt).toLocaleString('zh-CN',{hour12:false})+(live?($('auto').checked?' · 页面可见时每分钟刷新':' · 手动刷新'):' · 离线报告')
     $('count').replaceChildren()
     if(hardware || db.runs.length){
       const reviewed=workView==='reviewed'
@@ -704,14 +1169,21 @@
     scope.onchange=()=>showWork(workView,'',choices[Number(scope.value)])
     const list=$('list'),detail=$('detail')
     list.replaceChildren();detail.replaceChildren()
+    $('laneBoard').hidden=true
+    $('laneBoard').replaceChildren()
+    $('team').hidden=tab!=='overview'
+    $('routing').hidden=tab!=='overview'||!planning||!live
     $('home').hidden=tab!=='overview'
     $('metrics').hidden=tab!=='overview'
     $('scheduleBoard').hidden=tab!=='schedules'
-    $('workspace').hidden=tab==='overview'||tab==='schedules'
+    $('recordBoard').hidden=tab!=='records'
+    $('workspace').hidden=['overview','schedules','records'].includes(tab)
+    $('workspace').classList.toggle('projects',tab==='projects')
     $('home').replaceChildren()
     if(tab==='overview')return renderOverview(db)
     if(tab==='schedules')return renderSchedules(db)
     if(tab==='activity')return renderActivity(db)
+    if(tab==='records')return renderRecords(db)
     const entries = hardware ? db.devices : queue[workView]
     if(!entries.length && workView!=='all'){
       const pending=workView==='attention'
@@ -730,12 +1202,13 @@
     selected=active.id
     const findDevice = r=>db.devices.find(d=>d.id===r.device)
     if (hardware) {
-      entries.forEach(d=>list.append(buttonRow(d.id,d.name,d.os+' · '+d.runtime,check[d.check],pill(links[d.link],d.link),icon(d.os))))
+      entries.forEach(d=>list.append(buttonRow(d.id,d.name,isHome(d)?d.runtime+' · 只读':d.os+' · '+d.runtime,
+        connection(d),pill(expired(d.id)?'待刷新':links[d.link],d.link),icon(d.os,isHome(d)))))
       detailDevice(active,db)
     } else {
       entries.forEach(r=>{
         const col=r.metrics && r.state!=='stale' ? r.metrics.fresh+' / '+r.metrics.total+' 更新' : source[r.source]
-        list.append(buttonRow(r.id,r.title,(r.project??'待归属')+' · '+findDevice(r).name,col,workPill(r),icon(findDevice(r).os)))
+        list.append(buttonRow(r.id,r.title,(r.project??'待归属')+' · '+findDevice(r).name+failedSummary(r.metrics),col,workPill(r),icon(findDevice(r).os)))
       })
       detailRun(active,findDevice(active))
     }
@@ -745,35 +1218,79 @@
   $('activity').onclick=()=>{tab='activity';selected='';channel='';render()}
   $('channel').onchange=()=>{channel=$('channel').value;selected='';render()}
   $('projects').onclick=()=>showWork()
+  $('records').onclick=()=>showRecords()
   $('schedules').onclick=()=>showSchedules()
-  function refreshing(value){
-    for(const b of document.querySelectorAll('#refresh,.recheck')){
-      b.disabled=value
-      b.textContent=value?'检查中…':'刷新设备'
+  function progress(){
+    const busy=snapshot.devices.filter(d=>pending(d.id).length)
+    const checks=busy.filter(d=>pending(d.id).includes('check'))
+    const button=$('refresh')
+    button.disabled=sending || checks.length>0
+    button.textContent=checks.length?'检查中…':'刷新全部'
+    const label=$('progress')
+    label.hidden=!busy.length
+    if(!busy.length)return
+    const detail=busy.length===1?busy[0].name+' 的'+pending(busy[0].id).map(k=>parts[k]).join('、'):
+      busy.length+' 台设备的数据'
+    const text=checks.length?'正在检查 '+(checks.length===1?checks[0].name:checks.length+' 台设备'):
+      '正在后台更新 '+detail
+    if(label.textContent!==text)label.textContent=text
+  }
+  // Only POST starts work. Poll the local snapshot while checks are pending.
+  let poll, revision=0, signature=''
+  async function requestLive(target=null,projectsOnly=false){
+    const refresh=target!==null
+    if(!live || sending || (!refresh && document.hidden))return
+    if(refresh && target && pending(target).includes(projectsOnly?'projects':'check'))return
+    clearTimeout(poll)
+    const ticket=++revision
+    const headers={'X-CueUp':refresh?'refresh':'status'}
+    if(refresh){
+      sending=true
+      if(target)headers['X-CueUp-Device']=target
+      if(projectsOnly)headers['X-CueUp-Part']='projects'
+      $('error').hidden=true
+      progress()
+    }
+    let delay=5000
+    try {
+      const response=await fetch('/api/live',{method:refresh?'POST':'GET',headers,redirect:'error',signal:AbortSignal.timeout(4000)})
+      if(!response.ok)throw Error('status')
+      const result=await response.json()
+      if(ticket!==revision)return
+      $('journalError').hidden=true
+      const next=JSON.stringify(result)
+      if(signature!==next){
+        const db=display(result.snapshot)
+        diagnostics=new Map(result.checks.map(info=>[info.id,info]))
+        candidates=result.candidates??[]
+        snapshot=db
+        signature=next
+        sending=false
+        render()
+      }
+      const active=result.checks.filter(c=>c.pending.length)
+      if(active.length)delay=active.some(c=>c.pending.includes('check'))?(refresh?40:85):220
+    }catch{
+      if(ticket!==revision)return
+      if(refresh){
+        $('error').hidden=false
+        $('error').textContent='刷新未完成，仍显示上次的检查结果。请确认 CueUp 服务正在运行。'
+      }else $('journalError').hidden=false
+      delay=1500
+    }finally{
+      if(ticket===revision){
+        sending=false
+        progress()
+        if(!document.hidden)poll=setTimeout(()=>requestLive(),delay)
+      }
     }
   }
-  $('refresh').onclick=async()=>{
-    const button=$('refresh')
-    if(!live || button.disabled)return
-    refreshing(true)
-    $('error').hidden=true
-    try {
-      const response=await fetch('/api/refresh',{
-        method:'POST',headers:{'X-CueUp':'refresh'},redirect:'error',
-        signal:AbortSignal.timeout(28000)
-      })
-      if(!response.ok)throw Error('refresh')
-      snapshot=display(await response.json())
-      render()
-    } catch {
-      $('error').hidden=false
-      $('error').textContent='刷新未完成，仍显示上次的检查结果。请确认 CueUp 服务正在运行。'
-    } finally {refreshing(false)}
-  }
+  $('refresh').onclick=()=>requestLive('')
   if(live){
     window.addEventListener('hashchange',()=>{
       const target=location.hash.slice(1)
       if(target==='attention')showWork('attention')
+      else if(target==='migration')showSchedules('','','','',true)
       else if(target==='failures')showSchedules('error')
       else if(views.includes(target))$(target).click()
       else if(!target)$('overview').click()
@@ -781,37 +1298,17 @@
     window.addEventListener('storage',event=>{
       if(event.key===checkedKey || event.key===null){readChecks();lastCheck=null;render()}
     })
-    let syncing=false
-    async function sync(){
-      if(syncing || document.hidden || $('refresh').disabled)return
-      const previous=snapshot
-      syncing=true
-      try {
-        const response=await fetch('/api/status',{headers:{'X-CueUp':'status'},redirect:'error',signal:AbortSignal.timeout(4000)})
-        if(!response.ok)throw Error('status')
-        const next=display(await response.json())
-        if(previous!==snapshot || $('refresh').disabled)return
-        $('journalError').hidden=true
-        if(JSON.stringify(next)!==JSON.stringify(previous)){
-          snapshot=next
-          render()
-        }
-      }catch{
-        $('journalError').hidden=false
-      }finally{syncing=false}
-    }
     let minute=Math.floor(Date.now()/60000)
     setInterval(()=>{
       if(document.hidden)return
       const wasHidden=$('age').hidden
       checkAge()
       const nextMinute=Math.floor(Date.now()/60000)
-      if((wasHidden!==$('age').hidden || minute!==nextMinute) && ['overview','schedules','projects'].includes(tab))render()
+      if((wasHidden!==$('age').hidden || minute!==nextMinute) && ['overview','schedules','projects','records'].includes(tab))render()
       minute=nextMinute
-      sync()
     },5000)
-    document.addEventListener('visibilitychange',sync)
-    sync()
+    document.addEventListener('visibilitychange',()=>requestLive())
+    requestLive()
     let timer
     $('auto').onchange=()=>{
       clearInterval(timer)
@@ -830,7 +1327,8 @@
       snapshot=display(JSON.parse(await file.text()))
       example=false
       tab=firstTab(snapshot)
-      project=channel=selected=''
+      project=channel=selected=expanded=''
+      recordFilter={};assessments.clear();handoffOpen=false
       checked.clear()
       lastCheck=null
       workView='all'

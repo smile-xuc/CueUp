@@ -13,27 +13,32 @@
     <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Cue<b>Up</b></span><span class="tagline"><span lang="en">One cue. Your whole crew.</span><span>一声令下，整个团队协同。</span></span></div>
     <div class="control">
       <button class="import" id="pick">导入快照</button><input hidden id="file" type="file" accept=".json,application/json">
-      <button class="import" id="refresh" hidden>刷新设备</button>
+      <button class="import" id="refresh" hidden>刷新全部</button>
     </div>
   </div>
 </header>
 <main class="wrap">
   <div id="error" role="alert" hidden></div>
-  <p id="age" class="warning" role="status" hidden>上次检查已超过 5 分钟。以下为采集时的状态，请刷新设备查看近况。</p>
+  <p id="age" class="warning" role="status" hidden>部分设备已超过 5 分钟未检查，请刷新查看近况。</p>
   <div class="intro"><div><div class="eyebrow" id="mode"></div><h1 id="heading"></h1><p id="caption"></p></div><div class="count" id="count"></div></div>
   <div class="bar">
-    <nav aria-label="工作台视图"><button id="overview">总览</button><button id="schedules">定时任务</button><button id="projects">项目</button><button id="devices">设备</button><button id="activity">活动</button></nav>
+    <nav aria-label="工作台视图"><button id="overview">总览</button><button id="schedules">定时任务</button><button id="projects">项目</button><button id="records">执行记录</button><button id="devices">设备</button><button id="activity">活动</button></nav>
     <div class="options">
       <label id="timer" hidden><input type="checkbox" id="auto">每分钟刷新</label>
       <select id="channel" aria-label="筛选活动入口" hidden></select>
       <select id="scope" aria-label="筛选项目" hidden></select>
     </div>
   </div>
+  <div id="progress" role="status" hidden></div>
   <div id="notice" role="status" hidden></div>
-  <div id="journalError" class="warning" role="status" hidden>本机回执暂时无法同步，当前显示上次的记录。</div>
+  <div id="journalError" class="warning" role="status" hidden>暂时无法连接 CueUp，当前显示上次同步的记录。</div>
+  <div id="routing" hidden></div>
+  <section id="team" aria-label="设备工作进度" hidden></section>
   <div id="metrics" hidden></div>
   <div id="home" hidden></div>
+  <div id="recordBoard" hidden></div>
   <div id="scheduleBoard" hidden>
+    <div id="handoff" hidden></div>
     <div id="origins" aria-label="按定时来源筛选"></div>
     <div class="filters">
       <input id="query" type="search" aria-label="搜索定时任务" placeholder="搜索任务名称" autocomplete="off">
@@ -61,11 +66,14 @@
     <div id="workFeedback" role="status" hidden></div>
   </div>
   <div class="columns" id="workspace">
-    <section id="list" aria-label="记录"></section>
+    <div class="selection">
+      <section id="list" aria-label="记录"></section>
+      <section id="laneBoard" aria-label="分路明细" hidden></section>
+    </div>
     <aside aria-live="polite" id="detail"></aside>
   </div>
 </main>
-<footer class="wrap"><span>CueUp · 本地只读 · v0.3.0-dev.5</span><span id="date" aria-live="polite"></span></footer>
+<footer class="wrap"><span>CueUp · 本地只读 · v0.3.0-dev.9</span><span id="date" aria-live="polite"></span></footer>
 <script id="data" type="application/json">__SEED__</script>
 <script>__CODE__</script>
 </body>

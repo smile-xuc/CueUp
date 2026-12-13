@@ -93,6 +93,9 @@ fn calendar<T: TimeZone>(rule: &str, now: &DateTime<T>) -> Option<(String, Strin
 
 #[derive(Deserialize)]
 struct Automation {
+    target_thread_id: Option<toml::Value>,
+    prompt: Option<toml::Value>,
+    cwds: Option<toml::Value>,
     name: Option<String>,
     status: Option<String>,
     rrule: Option<String>,
@@ -112,6 +115,30 @@ fn codex_job(bytes: &[u8], now: &DateTime<Local>) -> Result<Job> {
         .map(str::trim)
         .unwrap_or("名称已隐藏");
     let mut job = Job::unknown(title);
+    // Only emit categorical migration checks. Never include instructions or paths.
+    if row
+        .target_thread_id
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .is_some_and(|v| !v.is_empty())
+    {
+        job.needs.push("thread".into());
+    }
+    let prompt = row.prompt.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+    if row
+        .cwds
+        .as_ref()
+        .and_then(|v| v.as_array())
+        .is_some_and(|dirs| !dirs.is_empty())
+        || ["/Volumes/", "/Users/", "~/"]
+            .iter()
+            .any(|path| prompt.contains(path))
+    {
+        job.needs.push("workspace".into());
+    }
+    if prompt.to_ascii_lowercase().contains("ssh") {
+        job.needs.push("ssh".into());
+    }
     job.mode = mode.into();
     if let Some((rate, next)) = row.rrule.as_deref().and_then(|s| calendar(s, now)) {
         job.rate = rate;
@@ -149,6 +176,8 @@ fn codex(home: &Path) -> Result<Vec<Job>> {
 
 #[derive(Deserialize)]
 struct Agent {
+    #[serde(rename = "WorkingDirectory")]
+    directory: Option<String>,
     #[serde(rename = "Label")]
     label: String,
     #[serde(rename = "StartInterval")]
@@ -176,6 +205,10 @@ fn agent_jobs(
         let Some(job) = jobs.get_mut(&agent.label) else {
             continue;
         };
+        job.needs.push("launchd".into());
+        if agent.directory.is_some() {
+            job.needs.push("directory".into());
+        }
         if let Some(seconds @ 1..=999_999_999) = agent.interval {
             job.rate = format!("every {seconds}");
         }

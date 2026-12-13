@@ -1,6 +1,6 @@
 [package]
 name = "cueup"
-version = "0.3.0-dev.5"
+version = "0.3.0-dev.9"
 edition = "2024"
 rust-version = "1.88"
 description = "A local-first workspace for your computers, assistants and projects"

@@ -8,7 +8,7 @@ try {
   $rows=@($data.sessions);
   $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();
   $limited=[int]($rows.Count -gt 100 -or $data.count -gt $rows.Count);
-  $out=@{};
+  $out=@{}; $moments=@{};
   foreach ($item in ($rows | Select-Object -First 100)) {
     $time=[long]$item.updatedAt;
     if($time -le 0){throw 'no time'};
@@ -19,13 +19,17 @@ try {
     if(!$out.ContainsKey($channel)){$out[$channel]=@{n=0;t=0;s='unknown'}};
     $g=$out[$channel];
     $g.n+=1;
-    if($time -gt $g.t){
-      $g.t=$time;
-      $g.s=switch ([string]$item.status) {
+    $signal=switch ([string]$item.status) {
         'done' {'done'} 'completed' {'done'} 'running' {'running'}
         'failed' {'failed'} 'aborted' {'aborted'} default {'unknown'}
-      };
     };
+    if($time -gt $g.t){$g.t=$time; $g.s=$signal};
+    $bucket=$channel+'-'+$signal+'-'+[math]::Floor($time/60000);
+    if(!$moments.ContainsKey($bucket)){$moments[$bucket]=[pscustomobject]@{c=$channel;s=$signal;t=$time;n=0}};
+    $e=$moments[$bucket]; $e.n+=1; if($time -gt $e.t){$e.t=$time};
+  };
+  foreach($e in ($moments.Values | Sort-Object t -Descending | Select-Object -First 64)){
+    Write-Output ('moment|'+$e.c+'|'+$e.n+'|'+[math]::Floor($e.t/1000)+'|'+$e.s);
   };
   foreach($channel in $out.Keys){
     $g=$out[$channel];

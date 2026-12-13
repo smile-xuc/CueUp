@@ -20,6 +20,9 @@ pub fn overview(db: &Snapshot, clock: i64) -> Value {
     let mut limited = false;
     for d in &db.devices {
         let mut device = json!({"id":d.id,"runtime":d.runtime,"check":d.check,"link":d.link});
+        if let Some(node) = &d.node {
+            device["node"] = json!(node);
+        }
         if expired {
             device["check"] = json!("unknown");
             device["link"] = json!("unknown");
@@ -73,6 +76,7 @@ pub fn overview(db: &Snapshot, clock: i64) -> Value {
     let mut tasks = vec![];
     let mut pending = 0;
     let mut projects: Vec<Value> = vec![];
+    let mut incidents = vec![];
     for r in &db.runs {
         if r.source != "monitor" {
             if matches!(r.state.as_str(), "waiting" | "review" | "unknown") {
@@ -94,6 +98,10 @@ pub fn overview(db: &Snapshot, clock: i64) -> Value {
             && r.state != "stale"
             && !old(&m.as_of, clock)
         {
+            for lane in m.lanes.iter().flatten().filter(|l| l.failed > 0) {
+                let failure = lane.events.iter().find(|e| e.state == "failed");
+                incidents.push(json!({"device":r.device,"project":name,"lane":lane.code,"failed":lane.failed,"recovered":lane.recovered(),"latestFailure":failure}));
+            }
             for (key, value) in [
                 ("total", m.total),
                 ("fresh", m.fresh),
@@ -116,5 +124,5 @@ pub fn overview(db: &Snapshot, clock: i64) -> Value {
     let reached = (!expired).then(|| db.devices.iter().filter(|d| d.link != "unknown").count());
     json!({"capturedAt":db.captured_at,"expired":expired,"schedules":schedules,
       "reached":reached,"sessions":sessions,"limited":limited,"missing":missing,
-      "devices":devices,"projects":projects,"pending":pending,"tasks":tasks})
+      "devices":devices,"projects":projects,"incidents":incidents,"pending":pending,"tasks":tasks})
 }

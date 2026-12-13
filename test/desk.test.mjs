@@ -8,6 +8,21 @@ import Desk from '../src/model.js'
 function fixture(){
   return JSON.parse(readFileSync(new URL('../examples/demo.json',import.meta.url),'utf8'))
 }
+test('Home Assistant 只统计服务可达，地址和服务参数不进入快照',()=>{
+  const db=fixture()
+  const service={id:'home',name:'Home',runtime:'Home Assistant',os:'未核实',link:'reachable',check:'ha_web'}
+  db.devices.push(service)
+  const time=Date.parse(db.capturedAt)
+  const before=Desk.overview(Desk.display(db),time)
+  assert.equal(before.reached,5)
+  assert.equal(before.devices.at(-1).check,'ha_web')
+  assert.equal(before.schedules.sources,4)
+  assert.equal(Desk.overview(db,time+300001).devices.at(-1).check,'unknown')
+  for(const override of [{runtime:'Other'},{link:'unknown'},{address:'10.0.0.42'}]){
+    db.devices[db.devices.length-1]={...service,...override}
+    assert.throws(()=>Desk.validate(db))
+  }
+})
 test('设备可达数、项目和待关注工作独立统计',()=>{
   assert.deepEqual(Desk.summary(Desk.validate(fixture())),{reached:4,projects:['新版本验收','行业周报','资料同步'],pending:4})
 })

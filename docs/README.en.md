@@ -8,9 +8,17 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 [中文](../README.md) · [Demo download](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) · [MIT license](../LICENSE)
 
-![Recent activity with synthetic sessions and an offline device](activity.png)
+![Team overview with synthetic devices and schedules](overview.png)
 
 ## Current development build
+
+The manager coordinates by default. Each device row shows its role, agent CLI version, current work, successful schedules today and next scheduled run. Expand it for names and times. Success counts use the local calendar day and known schedule results. They cannot reconstruct unobserved history or verify delivery.
+
+Open [projects](http://127.0.0.1:4178/#projects) to inspect a failed lane, its timing, reported cause, and follow-up steps. A later success must come from the same lane and start after the failed calls ended. [Recent records](http://127.0.0.1:4178/#records) keeps call results, schedule observations, dispatch receipts and session signals separate. The [handoff checklist](http://127.0.0.1:4178/#migration) helps assess dependencies per worker. Checks stay in the page until reload and never change a schedule. Model placement remains a roadmap item.
+
+Use **调度建议** or `cueup route` for a read-only shortlist of authorized workers. Filter with `--runtime hermes` or `--compute lan`. An empty match stays empty. Compute location is declared in the private inventory, and the worker still controls its model settings. The optional `daily-summary` plugin runs only on explicit request. See [coordination and routing](dispatch.md).
+
+To monitor a Home Assistant web interface, add `{"id":"home","name":"Smart home","profile":"homeassistant","address":"10.0.0.42"}` to your private inventory. Replace the example address with the verified private IPv4 address and restart CueUp. The manager checks the app manifest over HTTP on port 8123 without credentials or redirects. This entry supports no SSH, dispatch, entity access or automation control.
 
 Open [last-run failures](http://127.0.0.1:4178/#failures) for enabled schedules whose latest run failed. Expand a row to see the source, timing and suggested checks. [Work needing attention](http://127.0.0.1:4178/#attention) lists pending tasks, replies awaiting review and project monitoring issues. Marking a reply as checked only updates this browser's reminder list. You can undo it. The original receipt and acceptance status stay unchanged.
 
@@ -28,7 +36,7 @@ cargo build --release --locked
 ./target/release/cueup serve
 ```
 
-Visit [127.0.0.1:4178](http://127.0.0.1:4178/). The UI is currently in Chinese. The live workspace loads only your devices. Choose **刷新设备** for a fresh check. The offline build includes fictional examples.
+Visit [127.0.0.1:4178](http://127.0.0.1:4178/). The UI is currently in Chinese. The live workspace loads only your devices. Choose **刷新全部** to check all devices or **刷新这台设备** to refresh just one. In project details, **只刷新监测** only refreshes project metrics for the selected device. Connection results appear as they arrive while activity, schedules and project metrics update in the background. Each device has its own five-minute expiry. Device details show timings, failure reasons and the last successful check since startup. The CLI still waits for the complete refresh. The offline build includes fictional examples.
 
 Stop the old server before upgrading. The inventory, journal and loopback port are unchanged. Migrate private Node.js monitor launchers using the [Rust example](../examples/monitor.rs). The default binary does not load custom modules.
 
