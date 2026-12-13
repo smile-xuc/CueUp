@@ -1,32 +1,27 @@
-# 可选的外部 AI 网关
+# AI 网关配置示例
 
-CueUp 自身不调用模型。若某一台工作机通过网关使用 AI，请只在那台工作机的客户端配置。其他工作机可以继续使用不同的服务。设备清单只标注检查类型和 SSH 别名。
+CueUp 自身不调用模型。运行离线演示无需网关、账号或密钥。每台工作机可在自己的 AI 客户端中独立选择模型服务。
 
-## Agentbobo 与 Codex
+## 模拟配置
 
-[Agentbobo](https://agentbobo.chat) 是可选的外部网关。下面以支持 Responses API 的 Codex 客户端为例。网关不是运行 CueUp 的前提。
-
-| 项目 | 示例 |
-| --- | --- |
-| 服务入口 | `https://agentbobo.chat` |
-| API 根地址 | `https://agentbobo.chat/v1` |
-| 模型目录 | `GET /v1/models` |
-| 对话接口 | `POST /v1/responses` |
-
-按 [Codex 自定义提供商文档](https://learn.chatgpt.com/docs/config-file/config-advanced) 合并用户级配置，保留已有设置。以下示例只引用环境变量的名称。由本机凭据管理器在启动客户端时为该进程提供对应值。不要把它填进 TOML 或共享脚本。
+下面以 Codex 的提供商配置为例。服务名称、域名和环境变量名均为虚构示例。`.invalid` 地址仅用于展示，不能用于实际调用。
 
 ```toml
-[model_providers.agentbobo]
-name = "Agentbobo"
-base_url = "https://agentbobo.chat/v1"
+model_provider = "demo_gateway"
+
+[model_providers.demo_gateway]
+name = "Demo Gateway"
+base_url = "https://gateway.example.invalid/v1"
 wire_api = "responses"
-env_key = "AGENTBOBO_API_KEY"
+env_key = "DEMO_GATEWAY_API_KEY"
 ```
 
-要使用该提供商，在配置文件顶层选择 `model_provider = "agentbobo"`，并选择你的网关账号可用的模型。上面的表本身不会切换现有默认模型。若客户端支持凭据命令，也可以用系统钥匙串按需提供凭据，届时移除 `env_key`，只保留一种认证方式。
+## 在工作机上使用
 
-先用不含私人材料的短请求确认支持目标接口。模型列表可读取不保证推理一定成功。外部网关能收到请求中的提示词和客户端提交的上下文，可能产生费用。评估数据边界后再打开真实项目。密钥仅置于运行模型的设备，不向 CueUp 上传。
+只在工作机的私人客户端配置里填写自己的服务地址并选择支持的模型。`env_key` 填环境变量名，由工作机的凭据管理器向客户端提供实际值。请勿将连接信息或凭据放进 CueUp 的设备清单、示例、截图或报告。
 
-## Using another gateway
+外部服务可能收到提示词和项目上下文，也可能产生费用。请先用虚构内容验证请求。
 
-Configure the AI client on the worker. For an OpenAI-compatible Responses provider, choose a supported model and its API base URL. Supply the credential through the worker's own credential manager. No gateway setting belongs in the CueUp inventory, browser or reports.
+## Example gateway
+
+The offline demo needs no gateway or credentials. The provider, `.invalid` address and environment variable above are fictional. Configure your own service privately in the worker's AI client. Keep connection details and credentials out of CueUp inventories, examples, screenshots and reports.
