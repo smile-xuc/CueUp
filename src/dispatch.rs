@@ -29,16 +29,40 @@ pub async fn check(id: &str) -> Result<Value> {
     };
     let raw = ssh(d, cmd, &[], 22, 1048576).await?;
     let help = std::str::from_utf8(&raw)?;
-    let supported = flags.iter().all(|flag| {
+    let has_flag = |flag: &str| {
         help.split_whitespace()
-            .any(|s| s.trim_end_matches(',') == *flag)
-    });
-    Ok(json!({"id":id,"profile":d.profile,"enabled":d.dispatch==Some(true),"supported":supported}))
+            .any(|s| s.trim_end_matches(',') == flag)
+    };
+    let supported = flags.into_iter().all(has_flag);
+    let sessions = supported
+        && (d.profile != Profile::Hermes
+            || (has_flag("--continue") && has_flag("--create-if-missing")));
+    Ok(
+        json!({"id":id,"profile":d.profile,"enabled":d.dispatch==Some(true),"supported":supported,"sessions":sessions}),
+    )
 }
 struct Plan<'a> {
+    bot: Option<&'a str>,
     device: &'a Target,
     project: Option<&'a str>,
     send: bool,
+}
+pub(crate) fn approved<'a>(rows: &'a [Target], id: &str, bot: &str) -> Result<&'a Target> {
+    let device = target(rows, id)?;
+    ensure!(device.dispatch == Some(true));
+    let local = bot
+        .strip_prefix("cu-")
+        .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    ensure!(
+        crate::model::bot_id(bot)
+            && (bot == "main"
+                || local
+                || device
+                    .bots
+                    .iter()
+                    .any(|b| b.id == bot && b.engine == "native"))
+    );
+    Ok(device)
 }
 fn parse<'a>(rows: &'a [Target], args: &[&'a str]) -> Result<Plan<'a>> {
     let [action, id, opts @ ..] = args else {
@@ -49,14 +73,34 @@ fn parse<'a>(rows: &'a [Target], args: &[&'a str]) -> Result<Plan<'a>> {
         ("send", [options @ .., "--confirm"]) => (true, options),
         _ => bail!("confirmation"),
     };
-    let project = match options {
-        [] => None,
-        ["--project", value] if journal::allowed(value) => Some(*value),
-        _ => bail!("project"),
-    };
     let device = target(rows, id)?;
+    let (mut project, mut bot) = (None, None);
+    for pair in options.chunks(2) {
+        match pair {
+            ["--project", value] if project.is_none() && journal::allowed(value) => {
+                project = Some(*value)
+            }
+            ["--bot", key] if bot.is_none() && crate::model::bot_id(key) => {
+                // UI tags identify a receipt only. They cannot change the approved adapter.
+                let local = key
+                    .strip_prefix("cu-")
+                    .is_some_and(|s| s.len() == 16 && s.bytes().all(|c| c.is_ascii_hexdigit()));
+                ensure!(
+                    *key == "main"
+                        || local
+                        || device
+                            .bots
+                            .iter()
+                            .any(|b| b.id == *key && b.engine == "native")
+                );
+                bot = Some(*key);
+            }
+            _ => bail!("options"),
+        }
+    }
     ensure!(!send || device.dispatch == Some(true));
     Ok(Plan {
+        bot,
         device,
         project,
         send,
@@ -72,7 +116,7 @@ fn request(profile: Profile) -> String {
         )
     }
 }
-fn reply(profile: Profile, bytes: &[u8]) -> Result<String> {
+pub(crate) fn reply(profile: Profile, bytes: &[u8]) -> Result<String> {
     let text = if profile == Profile::Hermes {
         std::str::from_utf8(bytes)?.trim().to_owned()
     } else {
@@ -96,6 +140,7 @@ fn reply(profile: Profile, bytes: &[u8]) -> Result<String> {
 pub async fn execute(args: &[&str]) -> Result<Value> {
     let rows = config::load()?;
     let Plan {
+        bot,
         device: d,
         project,
         send,
@@ -105,6 +150,9 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
         if let Some(name) = project {
             plan["project"] = json!(name);
         }
+        if let Some(key) = bot {
+            plan["bot"] = json!(key);
+        }
         return Ok(plan);
     }
     ensure!(!std::io::stdin().is_terminal());
@@ -113,7 +161,7 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
     ensure!(!task.is_empty() && !task.contains('\0'));
     let id = Uuid::new_v4().simple().to_string();
     let cmd = request(d.profile);
-    journal::record(&id, &d.id, "start", project)?;
+    journal::record(&id, &d.id, "start", project, bot)?;
     let result = ssh(d, &cmd, task.as_bytes(), 300, 1048576)
         .await
         .and_then(|b| reply(d.profile, &b));
@@ -122,13 +170,42 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
         &d.id,
         if result.is_ok() { "reply" } else { "unknown" },
         None,
+        None,
     )?;
-    Ok(json!({"id":d.id,"profile":d.profile,"receipt":id,"reply":result?}))
+    let mut output = json!({"id":d.id,"profile":d.profile,"receipt":id,"reply":result?});
+    if let Some(key) = bot {
+        output["bot"] = json!(key);
+    }
+    Ok(output)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bot_labels_preserve_target_and_confirmation_boundaries() {
+        let rows = config::parse(br#"[{"id":"worker","profile":"hermes","name":"Work","alias":"lab","dispatch":true,"bots":[{"id":"qa","name":"Review","role":"Testing","engine":"native","avatar":3},{"id":"extra","name":"Extra","role":"Writing","engine":"claude","avatar":2}]}]"#).unwrap();
+        for name in ["main", "qa", "cu-abcdefabcdefabcd"] {
+            let planned = parse(
+                &rows,
+                &["plan", "worker", "--project", "Test", "--bot", name],
+            )
+            .unwrap();
+            assert_eq!(planned.bot, Some(name));
+            assert!(!planned.send);
+            assert!(parse(&rows, &["send", "worker", "--bot", name]).is_err());
+            assert!(
+                parse(&rows, &["send", "worker", "--bot", name, "--confirm"])
+                    .unwrap()
+                    .send
+            );
+        }
+        for key in ["missing", "extra", "bad key", "cu-a", "--confirm"] {
+            assert!(parse(&rows, &["plan", "worker", "--bot", key]).is_err());
+        }
+        assert!(parse(&rows, &["plan", "worker", "--bot", "main", "--bot", "qa"]).is_err());
+    }
+
     #[test]
     fn only_explicit_one_shot_requests() {
         let rows = config::parse(

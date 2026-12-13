@@ -1,6 +1,6 @@
 # 用 Codex 调度已有助手
 
-把这份说明交给能使用管理机终端的 Codex。先查状态，信息足够就直接回答。确实需要助手处理时，指定一台机器并预览，核对任务范围后只发一次。网页、演示文件和活动记录都没有派单入口。
+把这份说明交给能使用管理机终端的 Codex。先查状态，信息足够就直接回答。确实需要助手处理时，指定一台机器并预览，核对任务范围后只发一次。网页可生成[Bot 任务单](bots.md)，执行只在管理机 CLI 进行。任务单、演示文件和活动记录都不构成授权。
 
 ## 先看，再决定是否派单
 
@@ -11,15 +11,17 @@
 ./target/release/cueup status
 ./target/release/cueup refresh
 ./target/release/cueup check research
-./target/release/cueup plan research --project 周报
+./target/release/cueup plan research --bot main --project 周报
 ./target/release/cueup plan test
 ```
 
 - `brief` 返回设备与项目摘要以及最多五条任务状态。超过五分钟会标注 `expired`，总览和简报排除过期项目。
 - `status` 读取服务上次的快照，无额外 SSH 检查。先看 `capturedAt`。需要最新数据再用 `refresh`，它会共享正在进行的检查。
 - `check` 通过 SSH 查询选定目标的助手帮助，仅返回需要的参数是否存在、设备 ID、类型和清单权限。它不调用模型。
-- `plan` 返回设备 ID、助手类型、可选项目名和是否允许派单。它不能证明助手在线、已登录或有可用额度。
+- `plan` 返回设备 ID、助手类型、可选的 Bot 标识、项目名和是否允许派单。它不能证明助手在线、已登录或有可用额度。
 - 设备清单和别名见 [接入设备](../README.md#接入设备)。在选中的 `hermes` 或 `openclaw` 那一行添加 `"dispatch": true` 才能派单。活动采集和派单授权是独立开关。关闭派单只需移除这个字段。CLI 每次读取清单。
+
+任务单中每个目标都要单独核对。用可信清单核实设备，以 `--bot` 保留角色标识。可以使用默认 `main`、清单中使用设备主 Agent 的角色或浏览器分配的本地标识。浏览器标识只供回执归类，CLI 无法核实浏览器内的名称或分工。核对实际任务时将角色分工写清楚。确认后，`send` 使用与 `plan` 相同的目标和选项，最后加 `--confirm`。省略角色标识时回执只归属设备。
 
 ## 选择工作机
 
@@ -50,7 +52,7 @@ cueup route --compute cloud --runtime hermes
 
 ```sh
 printf '%s\n' '给下面三个标题拟一个统一的栏目名。春游、露营、徒步。只返回标题。' |
-  ./target/release/cueup send research --project 周报 --confirm
+  ./target/release/cueup send research --bot main --project 周报 --confirm
 ```
 
 ```sh
@@ -86,3 +88,21 @@ printf '%s\n' '拟一份三项的浏览器兼容性检查清单。仅回复文�
 管理机负责选目标、核对权限、汇总证据。工作机持有自己的 CLI、浏览器和登录环境。已有 Hermes、OpenClaw 或固定脚本可以完成的工作直接复用。浏览器刷新和项目观测都无需新增模型调用。只有出现需要独立插件或不同模型策略的任务时，再将 [DeepSeek Harness](https://www.deepseek.com/harness/zh/) 作为额外执行选项评估。
 
 手机端建议先让 [dot 连接管理机](https://learn.chatgpt.com/docs/dots/computers-and-apps)，单独确认本机权限和工具可用性。第一步只读 `brief`，需要时再刷新。不要把回环地址转发到公网，也不要授权聊天内容直接触发 `send`。当前版本没有内置 dot 连接器。
+
+## 多目标和会话
+
+先用 `cueup check <设备>` 核对工作机参数。`supported` 表示单轮能力，`sessions` 还检查了当前适配器所需的会话参数。版本、授权和费用都要单独核实。以下用 `cueup` 代表已安装的可信管理机 CLI，设备和项目均为虚构示例。
+
+```sh
+cueup run research:main test:main --project 周报
+cueup run research:main research:editor --project 周报 --for abcdef0123456789
+```
+
+**上述命令只预览。** 逐一确认目标及内容后，在命令末尾添加 `--confirm`，用标准输入提供同一份任务。最多 8 个不同的设备与 Bot 组合。每个目标都会消耗自己的模型额度，运行时沿用各自原有权限。避免让多个助手同时写同一份文件。每个目标用独立的随机会话标识。工作模式提供的 `--for` 只关联来源任务。
+
+- **比较结果**。结果按请求顺序返回，各项分别包含设备、Bot、回执、状态及可用的回复。多目标的 `comparison` 为 `same`、`different` 或 `partial`，分别表示去首尾空白后的文字一致、存在差异、至少一个结果未明。相同答案仍需核实。网页只看回执与比较结论。请逐项检查 `results[].state`，不能仅依据进程退出码判断所有工作都成功。
+- **切走后取回**。如需后台执行，在 `--confirm` 前加 `--detach`。记下批次号，运行 `cueup follow <批次号>` 等待或取回本轮全部结果。该命令不会重新调用模型。结果在工作进程内保留到第一次成功发送或完成后十分钟。进程丢失、关机、超时或读取中断后先查回执和原机，避免自动重发。
+- **追问**。用 `cueup resume <32位回执号>` 核对原设备、Bot 和权限。只有已有回复、尚未接续的回执可以继续。确认后加 `--confirm` 并从标准输入提供本轮内容。新一轮产生新回执，继续追问须使用最新回执。并发请求只有一个可占用同一轮。结果未明时先核实，不放开旧回执自动重试。
+- **旁支**。用 `cueup branch <32位回执号>` 预览独立会话。逐次确认方法相同。保留父回执关系，操作者自行选取要带入的摘要。不会复制聊天历史或占用主线的接续名额。早期 `send` 回执没有会话绑定，可用 `run` 新建。
+- **运行边界**。Hermes 用命名的 `--continue`，只在新会话添加 `--create-if-missing`。OpenClaw 使用随机的 `--session-key`。原机已清理会话时，运行时可能拒绝或创建空上下文。独立会话共享原助手的账号、工具权限和可能存在的长期记忆。不能接管 Telegram 对话或任意远端进程。
+- **私人状态**。管理机数据目录的 `turns/` 保存随机会话关联、批次、设备与 Bot、清单绑定摘要、可选项目与来源、回复和接续标记。它不保存请求或回复正文，也不会自动清理历史。网页不会收到原生会话键。管理机重启后，已保存的关联仍可用于向原助手请求接续。

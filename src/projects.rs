@@ -83,6 +83,8 @@ pub async fn collect(rows: &[Target], defs: &[Project]) -> Vec<Run> {
                 Err(_) => (None, "unknown"),
             };
             Run {
+                context: None,
+                bot: None,
                 started_at: None,
                 recorded_at: None,
                 id: p.id.into(),

@@ -12,7 +12,17 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ## Current development build
 
-The manager coordinates by default. Each device row shows its role, agent CLI version, current work, successful schedules today and next scheduled run. Expand it for names and times. Success counts use the local calendar day and known schedule results. They cannot reconstruct unobserved history or verify delivery.
+[Work mode](http://127.0.0.1:4178/#tasks) groups tasks by status, project, device or a local group. Keep one item visible while reviewing a second, jump back to the previous tab, and prepare a separate follow-up for each task. The browser restores tab and group preferences for matching items. Drafts stay in page memory and are lost on reload. Closing a tab never cancels remote work. See the [walkthrough](work-mode.md).
+
+Use **工作收件箱** for unread updates, work needing a response and snoozed reminders. New failures or replies bring a snoozed item back. Drag tabs to a pane edge for a horizontal or vertical split. The layout menu exports an encrypted snapshot, tab order, groups and reminder state. Restore it in an offline report on another device. A live desk only matches local tasks. Drafts, runtime sessions and permissions stay behind.
+
+The [coordination map](http://127.0.0.1:4178/#overview) connects the local gateway to devices, then to Bots. A single Bot can represent a computer, or several roles can share its primary agent. Click a Bot to see its receipts. Use `@` to prepare a multi-Bot handoff for Codex. The browser never sends the task. Execution still requires an authorized Hermes or OpenClaw worker and individual confirmation.
+
+On wide screens, select a Bot to inspect its work beside the map. The right pane separates items that need attention from confirmed running work. Press `Cmd+K` or `Ctrl+K` to jump to a device, Bot, project or schedule. Use 返回全景 to return to your selection after inspecting an item.
+
+Roles added in the UI stay in that browser. Use the private inventory for shared definitions. A declared CLI preference cannot enable a new adapter. See the [Bot guide and example](bots.md).
+
+The manager coordinates by default. Switch to 设备列表 for the table. Each device row shows its role, agent CLI version, current work, successful schedules today and next scheduled run. Expand it for names and times. Success counts use the local calendar day and known schedule results. They cannot reconstruct unobserved history or verify delivery.
 
 Open [projects](http://127.0.0.1:4178/#projects) to inspect a failed lane, its timing, reported cause, and follow-up steps. A later success must come from the same lane and start after the failed calls ended. [Recent records](http://127.0.0.1:4178/#records) keeps call results, schedule observations, dispatch receipts and session signals separate. The [handoff checklist](http://127.0.0.1:4178/#migration) helps assess dependencies per worker. Checks stay in the page until reload and never change a schedule. Model placement remains a roadmap item.
 
@@ -65,6 +75,8 @@ Checks run on startup and manual refresh. Optional one-minute refresh runs while
 ## Dispatch from Codex
 
 Run `./target/release/cueup status` for the cached snapshot, `refresh` for a fresh scan, or `plan research` to preview a destination. The dashboard has no dispatch endpoint. To allow a real one-shot request, enable `"dispatch": true` only for a trusted Hermes or OpenClaw device. Then pipe a UTF-8 task to `./target/release/cueup send research --confirm`. This can incur costs and invoke tools with the remote assistant's existing permissions. Review every request first.
+
+Preview a parallel request with `cueup run research:main test:main --project Review`. After confirming each target, append `--confirm` and pass one UTF-8 task through stdin. Use `--detach` before confirmation to collect the batch once via `cueup follow <batch>` within ten minutes of completion. Preview `cueup resume <receipt>` to continue or `cueup branch <receipt>` for a fresh conversation. Each new turn needs separate confirmation. A task's terminal, browser profile, files and outputs are opt-in local CLI tools. They run with the local user’s permissions.
 
 The CLI returns the reply directly. A private append-only journal stores receipt IDs, device IDs, phases and times. After a refresh, the project view shows up to 50 recent receipts from the last 24 hours. A reply requires review. Check the original machine before retrying after a timeout. See [dispatch](dispatch.md) and [security](../SECURITY.md).
 

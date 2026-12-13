@@ -58,6 +58,21 @@ impl Desk {
             ),
             (&Method::GET, "/healthz") => response(200, "text/plain", "CueUp"),
             (&Method::GET, "/favicon.ico") => error(204),
+            (&Method::GET, path) if path.starts_with("/api/space/") => {
+                if !one(h, "x-cueup", "status")
+                    || (h.contains_key("origin") && !one(h, "origin", &self.origin))
+                {
+                    return error(403);
+                }
+                let key = path["/api/space/".len()..].to_owned();
+                if !crate::spaces::key(&key) {
+                    return error(400);
+                }
+                match tokio::task::spawn_blocking(move || crate::spaces::list(&key)).await {
+                    Ok(Ok(value)) => response(200, "application/json", value.to_string()),
+                    _ => error(404),
+                }
+            }
             (&Method::GET, "/api/status")
             | (&Method::POST, "/api/refresh")
             | (&Method::GET | &Method::POST, "/api/live") => {
@@ -289,6 +304,19 @@ mod tests {
                 403,
             ),
             (request("POST", "/api/send"), 404),
+            (request("POST", "/api/run"), 404),
+            (request("POST", "/api/space/abcdef0123456789"), 404),
+            (request("GET", "/api/space/abcdef0123456789"), 403),
+            (
+                request("GET", "/api/space/abcdef0123456789")
+                    .header("X-CueUp", "status")
+                    .header("Origin", "http://bad.invalid"),
+                403,
+            ),
+            (
+                request("GET", "/api/space/../../files").header("X-CueUp", "status"),
+                400,
+            ),
             (request("POST", "/api/refresh?device=test"), 404),
         ] {
             assert_eq!(

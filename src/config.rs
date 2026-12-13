@@ -38,6 +38,8 @@ pub enum Plugin {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Target {
+    #[serde(default)]
+    pub bots: Vec<crate::model::Bot>,
     pub id: String,
     pub name: String,
     pub profile: Profile,
@@ -84,6 +86,7 @@ impl Target {
             _ => Role::Observer,
         };
         Device {
+            bots: self.bots.clone(),
             node: Some(Node {
                 role,
                 compute: self.compute.unwrap_or_default(),
@@ -108,6 +111,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Target>> {
     let mut ids = HashSet::new();
     for row in &rows {
         ensure!(id(&row.id) && ids.insert(&row.id) && text(&row.name, 36));
+        crate::model::validate_bots(
+            &row.bots,
+            !matches!(row.profile, Profile::Local | Profile::HomeAssistant),
+        )?;
         let simple = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-');
         match row.profile {
             Profile::HomeAssistant => {

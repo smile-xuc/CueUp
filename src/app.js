@@ -57,7 +57,7 @@
     }
     el.append(recheck(d.id))
   }
-  const views = ['overview','schedules','devices','projects','records','activity']
+  const views = ['overview','tasks','schedules','devices','projects','records','activity']
   const firstTab = db => live || db.runs.some(r=>r.source==='monitor') || db.devices.some(d=>d.schedules) ? 'overview' :
     db.devices.some(d=>d.activity!==undefined) ? 'activity' : 'devices'
   let example=data.example, tab=firstTab(snapshot), selected='', project='', channel='', scheduler=''
@@ -99,6 +99,8 @@
   if(location.hash==='#attention'){tab='projects';workView='attention'}
   if(location.hash==='#migration')tab='schedules'
   if(location.hash==='#failures'){tab='schedules';$('condition').value='error'}
+  const childWindow=/^#tasks~((?:dup-)?[a-f0-9]{16})~([a-f0-9]{16})$/.exec(location.hash)
+  if(childWindow)tab='tasks'
   if(views.includes(location.hash.slice(1)))tab=location.hash.slice(1)
   const clock=db=>live ? Date.now() : Date.parse(db.capturedAt)
   const evidence = {
@@ -477,6 +479,7 @@
     const foot=node('div','detailFoot')
     foot.append(node('small','','采集于 '+time(j.asOf)+(live?' · 刷新只检查状态，不重跑任务。':'')),
       actions(j.device,[j.title,j.deviceName+' · '+origin,reason,'上次执行 '+when,'下次计划 '+next,'采集于 '+time(j.asOf),advice],true))
+    foot.append(action('在工作模式打开',()=>bench.schedule(j)))
     detail.append(reasonBlock,nextBlock,foot)
     return detail
   }
@@ -805,6 +808,7 @@
     lastCheck=r.id
     selected=r.id
     render()
+    if(tab==='tasks')return
     $('workFeedback').querySelector('button')?.focus({preventScroll:true})
     $('workFeedback').scrollIntoView({block:'nearest'})
   }
@@ -974,6 +978,7 @@
       const b=node('button','record')
       const timeLabel=kind==='call'?'开始':kind==='receipt'?'回执':kind==='job'?'运行记录':'会话更新'
       const detail=[row.origin]
+      if(run?.bot)detail.push(bench.name(run))
       if(kind==='session')detail.push('会话信号')
       if(event){
         if(event.finishedAt)detail.push(relativeTime(event.startedAt,event.finishedAt)+' 结束')
@@ -1087,6 +1092,7 @@
       }
       el.append(box)
     }
+    el.append(action('在工作模式打开',()=>bench.task(r)))
     if(monitor){
       monitorDetails(el,r,d)
       if(m){
@@ -1103,6 +1109,7 @@
     }else{
       el.append(pair('发起入口',source[r.source]),pair('任务状态',state[r.state]))
     }
+    if(r.bot)el.append(pair('关联 Bot',bench.name(r)))
     if(!monitor && r.startedAt)el.append(pair('发起时间',exact(r.startedAt)),pair('回执时间',exact(r.recordedAt)))
     if(r.evidence)el.append(node('p','explain',r.evidence))
     if(monitor)return
@@ -1117,7 +1124,30 @@
   function checkAge(){
     $('age').hidden=!live || !(Date.now()-Date.parse(snapshot.capturedAt)>300000 || snapshot.devices.some(d=>expired(d.id)))
   }
-  function render() {
+  const bench=window.CueWorkbench({
+    childWindow, installed:live&&data.installed===true, restoreOffline:db=>{
+      if(live)throw Error('live')
+      const validated=display(db)
+      bench.reset()
+      snapshot=validated;example=false;tab='tasks'
+      project=channel=selected=expanded=''
+      recordFilter={};assessments.clear();handoffOpen=false
+      checked.clear();lastCheck=null;workView='all'
+      resetFilters()
+    },
+    live, node, icon, exact, hm, moment, cadence, markChecked, versionText, currentWork, expired, pending,
+    getData:()=>({snapshot,example,tab,candidates,checked,ready:!live||!!signature,now:clock(snapshot)}),
+    render:()=>render(), device:inspectDevice, schedules:showSchedules, work:showWork, records:showRecords,
+    tasks:()=>{tab='tasks';render()},refresh:id=>requestLive(id),advise:()=>{tab='overview';planning=true;render();$('routing').scrollIntoView({block:'nearest'})}
+  })
+  function render(){
+    const before=document.body.dataset.view
+    if(before==='tasks')bench.remember()
+    paint()
+    bench.update()
+    if(before && before!==tab)window.scrollTo({top:0,behavior:'instant'})
+  }
+  function paint() {
     checkAge()
     if(live)progress()
     const db = {...snapshot,runs:projectRows(snapshot,clock(snapshot))}
@@ -1126,7 +1156,7 @@
     const stats = summary(db,runs), hardware = tab==='devices'
     for(const id of views)$(id).setAttribute('aria-pressed',String(tab===id))
     const path=tab==='projects'&&workView==='attention'?'attention':tab==='schedules'&&handoffOpen?'migration':tab==='schedules'&&$('condition').value==='error'?'failures':tab
-    if(live && (location.hash || tab!=='overview') && location.hash!=='#'+path)history.replaceState(null,'','#'+path)
+    if(live && (location.hash || tab!=='overview') && location.hash!=='#'+path)history.replaceState(history.state,'','#'+path)
     $('refresh').hidden=!live
     $('timer').hidden=!live
     $('notice').hidden=true
@@ -1177,9 +1207,10 @@
     $('metrics').hidden=tab!=='overview'
     $('scheduleBoard').hidden=tab!=='schedules'
     $('recordBoard').hidden=tab!=='records'
-    $('workspace').hidden=['overview','schedules','records'].includes(tab)
+    $('workspace').hidden=['overview','tasks','schedules','records'].includes(tab)
     $('workspace').classList.toggle('projects',tab==='projects')
     $('home').replaceChildren()
+    if(tab==='tasks')return
     if(tab==='overview')return renderOverview(db)
     if(tab==='schedules')return renderSchedules(db)
     if(tab==='activity')return renderActivity(db)
@@ -1296,6 +1327,7 @@
       else if(!target)$('overview').click()
     })
     window.addEventListener('storage',event=>{
+      if(event.key===bench.storageKey)bench.sync()
       if(event.key===checkedKey || event.key===null){readChecks();lastCheck=null;render()}
     })
     let minute=Math.floor(Date.now()/60000)
@@ -1304,7 +1336,7 @@
       const wasHidden=$('age').hidden
       checkAge()
       const nextMinute=Math.floor(Date.now()/60000)
-      if((wasHidden!==$('age').hidden || minute!==nextMinute) && ['overview','schedules','projects','records'].includes(tab))render()
+      if((wasHidden!==$('age').hidden || minute!==nextMinute) && ['overview','tasks','schedules','projects','records'].includes(tab))render()
       minute=nextMinute
     },5000)
     document.addEventListener('visibilitychange',()=>requestLive())
@@ -1325,6 +1357,7 @@
     try {
       if(file.size>524288) throw new Error('过大')
       snapshot=display(JSON.parse(await file.text()))
+      bench.reset()
       example=false
       tab=firstTab(snapshot)
       project=channel=selected=expanded=''

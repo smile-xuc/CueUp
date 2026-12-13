@@ -1,0 +1,55 @@
+.inbox-filters,.inbox-options,.work-buttons,.work-cmd{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.inbox-filters{display:grid;grid-template-columns:repeat(2,1fr);gap:5px;padding:4px;border-radius:11px;background:#f2f6f3;margin:5px 0 12px}
+.inbox-filters button{font-size:13px;color:var(--weak);height:30px;border-radius:8px}
+.inbox-filters button[aria-pressed=true]{color:var(--green);background:white;font-weight:600;box-shadow:0 1px 4px #18392214}
+.inbox-row{border-bottom:1px solid var(--line);padding:4px 0 8px}
+.inbox-row .row-link{border:0;padding-bottom:6px}
+.inbox-row i{width:7px;height:7px;flex:none;border-radius:50%}
+.inbox-row .unread{background:var(--green)}
+.inbox-options{justify-content:flex-end}
+.inbox-options button{display:flex;align-items:center;gap:4px;color:var(--green);font-size:12px;padding:4px 6px}
+.inbox-options .glyph{width:14px;height:14px}
+.inbox-options button:hover,.work-cmd:hover{background:var(--mint);border-radius:8px}
+.inbox-row+.action{margin-top:15px}
+.work-buttons{margin:16px 0 8px}
+.work-buttons.compact{margin:10px 0;gap:5px}
+.work-buttons.compact .action{border-color:transparent;color:var(--weak);padding:5px 8px;font-size:12px;min-height:29px}
+.work-buttons.compact .action:hover{color:var(--green);background:var(--mint)}
+.work-buttons.compact .glyph{width:15px;height:15px}
+.work-title{display:block;overflow-wrap:anywhere;color:var(--green);font-size:14px;margin:0 0 13px}
+#workTools input:not([type=file]),#workTools textarea,#workTools select{display:block;max-width:100%;min-width:0;width:100%;border-radius:9px;border:1px solid var(--line);background:white;color:var(--text);padding:10px;font:inherit;font-size:14px;line-height:1.6;margin:12px 0}
+#workTools input[type=datetime-local]{flex:1}
+#workTools .help{margin:12px 0;line-height:1.7}
+.work-note{border-radius:10px;background:var(--mint);margin-bottom:9px;padding:10px 13px}
+.work-note p{font-size:14px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 9px}
+.work-cmd{padding:12px 4px;width:100%;border-top:1px solid var(--line);font-size:13px;color:var(--green);text-align:left}
+.work-cmd code{color:var(--weak);margin-left:auto;font-size:12px;overflow-wrap:anywhere;flex:1 1 210px;user-select:all}
+.work-cmd .glyph{flex:none;width:16px}
+.task-ops button[aria-pressed=true]{background:var(--mint);color:var(--green)}
+.task-ops button.task-folder{max-width:min(33cqw,200px)}
+.task-pane{min-width:0;position:relative}
+.task-tab[data-drop=left]{border-left:3px solid var(--green)}
+.task-tab[data-drop=right]{border-right:3px solid var(--green)}
+.task-pane[data-drop]::after{content:"";position:absolute;inset:4px;background:#126b5620;border:2px dashed var(--green);border-radius:12px;pointer-events:none;z-index:3}
+.task-pane[data-drop=left]::after{right:50%}
+.task-pane[data-drop=right]::after{left:50%}
+.task-pane[data-drop=top]::after{bottom:50%}
+.task-pane[data-drop=bottom]::after{top:50%}
+.work-divider{display:none}
+@media(min-width:801px){
+ #taskPanes.split.vertical{flex-direction:column}
+ #taskPanes.split .task-pane:first-child{flex:0 0 calc(var(--split,50%) - 4px)}
+ .work-divider{flex:none;display:grid;place-items:center;width:8px;background:linear-gradient(to right,transparent 3px,var(--line) 3px 4px,transparent 4px);cursor:col-resize;touch-action:none}
+ .vertical .work-divider{width:auto;height:8px;background:linear-gradient(transparent 3px,var(--line) 3px 4px,transparent 4px);cursor:row-resize}
+ .work-divider::after{content:"";width:3px;height:32px;background:#bacac0;border-radius:4px}
+ .vertical .work-divider::after{width:32px;height:3px}
+ .work-divider:hover::after,.work-divider:focus::after{background:var(--green)}
+ .vertical.split .follow{margin:5px var(--pad) 8px;padding:6px 10px;display:flex;align-items:center;gap:8px}
+ .vertical.split .follow textarea{height:28px}
+ .vertical.split .draft-actions{margin:0;flex:none}
+ .vertical.split .draft-actions small{display:none}
+ .vertical.split .task-tools{padding-top:9px}
+}
+@container (max-width:485px){.task-tools .constant{display:none}.task-tools,.task-ops{gap:3px}.task-ops button.task-folder{max-width:26cqw}.task-ops button{width:27px}}
+@container (max-width:310px){.task-ops .task-folder span:last-child,.draft-actions small{display:none}.task-ops button.task-folder{padding-inline:5px}.task-tools{padding-inline:8px}}
+@media(max-width:800px){#taskPanes.split .task-pane:first-child{display:none}.task-strip>button{width:26px}.task-tab{max-width:148px}}

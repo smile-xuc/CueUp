@@ -47,6 +47,10 @@
     },
     {
       "id": "mini",
+      "bots": [
+        {"id":"main","name":"资料研究员","role":"资料收集","engine":"native","avatar":0},
+        {"id":"editor","name":"内容编辑","role":"编辑审校","engine":"native","avatar":4}
+      ],
       "node": {"role": "worker", "compute": "lan", "version": "1.2.3", "versionAt": "2026-12-12T01:28:00Z"},
       "name": "资料助手",
       "os": "macOS",
@@ -145,6 +149,7 @@
     },
     {
       "id": "win",
+      "bots": [{"id":"main","name":"测试工程师","role":"浏览器验收","engine":"native","avatar":2}],
       "node": {"role": "worker", "compute": "cloud", "version": "2030.1.2", "versionAt": "2026-12-12T01:28:00Z"},
       "name": "测试机",
       "os": "Windows",
@@ -217,6 +222,7 @@
   "runs": [
     {
       "id": "r1",
+      "bot": "main",
       "title": "确认 Edge 测试范围",
       "project": "新版本验收",
       "device": "win",

@@ -6,15 +6,43 @@ use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
 static TEMPLATE: LazyLock<String> = LazyLock::new(|| {
-    let code = concat!(include_str!("model.js"), "\n", include_str!("app.js"));
+    let code = concat!(
+        include_str!("model.js"),
+        "\n",
+        include_str!("task-model.js"),
+        "\n",
+        include_str!("organizer.js"),
+        "\n",
+        include_str!("work-tools.js"),
+        "\n",
+        include_str!("tasks.js"),
+        "\n",
+        include_str!("workbench.js"),
+        "\n",
+        include_str!("app.js")
+    );
     let digest = STANDARD.encode(Sha256::digest(code.as_bytes()));
     include_str!("template.html")
         .replace("__DIGEST__", &digest)
-        .replace("__STYLE__", include_str!("style.css"))
+        .replace(
+            "__STYLE__",
+            concat!(
+                include_str!("style.css"),
+                "\n",
+                include_str!("workbench.css"),
+                "\n",
+                include_str!("tasks.css"),
+                "\n",
+                include_str!("work-tools.css")
+            ),
+        )
         .replace("__CODE__", code)
 });
 pub fn page(db: &Snapshot, live: bool, example: bool) -> String {
-    let seed = json!({"snapshot":db,"example":example,"live":live})
+    let installed = live
+        && crate::config::directory()
+            .is_ok_and(|dir| dir.ends_with("CueUp") && dir.join("cueup").is_file());
+    let seed = json!({"snapshot":db,"example":example,"live":live,"installed":installed})
         .to_string()
         .replace('<', "\\u003c");
     TEMPLATE

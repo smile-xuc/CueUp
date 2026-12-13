@@ -123,9 +123,48 @@ impl Node {
         Ok(())
     }
 }
+/// Logical roles never carry commands, account IDs or connection settings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bot {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub engine: String,
+    pub avatar: u8,
+}
+
+pub fn bot_id(key: &str) -> bool {
+    id(key) && key.as_bytes()[0].is_ascii_lowercase() && key.len() <= 24 && safe_title(key)
+}
+
+pub fn validate_bots(bots: &[Bot], allowed: bool) -> Result<()> {
+    ensure!(bots.len() <= 12 && (bots.is_empty() || allowed));
+    let mut ids = HashSet::new();
+    for bot in bots {
+        ensure!(bot_id(&bot.id) && !bot.id.starts_with("cu-") && ids.insert(&bot.id));
+        ensure!(bot.id != "main" || bot.engine == "native");
+        ensure!(
+            [&bot.name, &bot.role]
+                .iter()
+                .all(|s| safe_title(s) && text(s, 24))
+        );
+        ensure!(
+            bot.avatar <= 7
+                && matches!(
+                    bot.engine.as_str(),
+                    "native" | "codex" | "claude" | "hermes" | "openclaw"
+                )
+        );
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Device {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bots: Vec<Bot>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -206,6 +245,18 @@ pub struct Job {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub context: Option<crate::sessions::Context>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub bot: Option<String>,
     #[serde(
         rename = "startedAt",
         default,
@@ -564,6 +615,14 @@ impl Snapshot {
                         "cli" | "listener" | "process" | "unknown" | "ha_web"
                     )
             );
+            validate_bots(
+                &d.bots,
+                d.runtime != "Home Assistant"
+                    && d.link != "local"
+                    && d.node
+                        .as_ref()
+                        .is_none_or(|n| !matches!(n.role, Role::Coordinator | Role::Service)),
+            )?;
             if let Some(node) = &d.node {
                 node.validate(d)?;
             }
@@ -591,6 +650,21 @@ impl Snapshot {
                 r.project.as_ref().is_none_or(|s| text(s, 40))
                     && r.evidence.as_ref().is_none_or(|s| text(s, 96))
             );
+            ensure!(
+                r.bot
+                    .as_deref()
+                    .is_none_or(|key| r.source == "desk" && bot_id(key))
+            );
+            if let Some(context) = &r.context {
+                ensure!(
+                    r.source == "desk"
+                        && r.bot.is_some()
+                        && r.id
+                            .strip_prefix("cli-")
+                            .is_some_and(crate::sessions::identifier)
+                );
+                context.validate()?;
+            }
             match (&r.started_at, &r.recorded_at) {
                 (None, None) => (),
                 (Some(a), Some(b)) => ensure!(r.source != "monitor" && stamp(a)? <= stamp(b)?),

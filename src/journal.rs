@@ -16,6 +16,8 @@ use std::{
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot: Option<String>,
     id: String,
     device: String,
     at: i64,
@@ -55,9 +57,17 @@ fn open(append: bool) -> Result<Option<File>> {
     ensure!(meta.is_file() && meta.nlink() == 1 && meta.uid() == uid && meta.mode() & 0o077 == 0);
     Ok(Some(file))
 }
-pub fn record(id: &str, device: &str, phase: &str, project: Option<&str>) -> Result<()> {
+pub fn record(
+    id: &str,
+    device: &str,
+    phase: &str,
+    project: Option<&str>,
+    bot: Option<&str>,
+) -> Result<()> {
+    ensure!(bot.is_none_or(crate::model::bot_id));
     ensure!(project.is_none_or(allowed));
     let entry = Entry {
+        bot: bot.map(Into::into),
         id: id.into(),
         device: device.into(),
         at: now(),
@@ -76,6 +86,7 @@ pub fn decorate(mut db: Snapshot) -> Result<Snapshot> {
         let mut bytes = vec![0; len.min(65536) as usize];
         file.read_exact_at(&mut bytes, len.saturating_sub(65536))?;
         merge(&mut db, &bytes, now());
+        crate::sessions::annotate(&mut db);
         db.validate()?;
     }
     Ok(db)
@@ -85,6 +96,7 @@ fn merge(db: &mut Snapshot, bytes: &[u8], time: i64) {
     let mut runs: HashMap<String, (i64, bool, Run)> = HashMap::new();
     for line in bytes.split(|&b| b == b'\n') {
         let Ok(Entry {
+            bot,
             id,
             device,
             phase,
@@ -97,7 +109,10 @@ fn merge(db: &mut Snapshot, bytes: &[u8], time: i64) {
         let Some(d) = db.devices.iter().find(|d| d.id == device) else {
             continue;
         };
-        if at < time - 86_400_000
+        if bot
+            .as_deref()
+            .is_some_and(|s| !crate::model::bot_id(s) || phase != "start")
+            || at < time - 86_400_000
             || at > time
             || id.len() != 32
             || !id
@@ -143,6 +158,8 @@ fn merge(db: &mut Snapshot, bytes: &[u8], time: i64) {
             .with_timezone(&Local)
             .format("%H:%M:%S");
         let row = Run {
+            context: None,
+            bot: prior.and_then(|(_, _, old)| old.bot.clone()).or(bot),
             started_at: Some(crate::model::iso(prior.map_or(at, |(time, _, _)| *time))),
             recorded_at: Some(crate::model::iso(at)),
             id: format!("cli-{id}"),
@@ -175,6 +192,7 @@ mod tests {
             ("mini", "unknown", None),
         ] {
             let e = Entry {
+                bot: (phase == "start").then(|| "research".into()),
                 id: "a".repeat(32),
                 device: device.into(),
                 at: 1000,
@@ -187,6 +205,7 @@ mod tests {
         merge(&mut db, lines.as_bytes(), 2000);
         assert_eq!(db.runs.len(), n + 1);
         assert_eq!(db.runs[n].state, "review");
+        assert_eq!(db.runs[n].bot.as_deref(), Some("research"));
         assert_eq!(db.runs[n].project.as_deref(), Some("CueUp Test"));
         db.validate().unwrap();
     }

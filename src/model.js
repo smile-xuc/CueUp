@@ -122,6 +122,72 @@
     expect(typeof s === 'string' && /^[a-z0-9_-]{1,36}$/.test(s) && !seen.has(s), '标识无效或重复')
     seen.add(s)
   }
+  const engines=Object.freeze({native:'主 Agent',codex:'Codex CLI',claude:'Claude Code CLI',hermes:'Hermes',openclaw:'OpenClaw'})
+  const botKey=s=>typeof s==='string' && /^[a-z][a-z0-9_-]{0,23}$/.test(s) && safeTitle(s)
+  const botText=s=>safeTitle(s) && s.length<=24
+  function validateBot(b,privateList=false){
+    fields(b,['id','name','role','engine','avatar'])
+    expect(botKey(b.id) && (!privateList||!b.id.startsWith('cu-')) &&
+      botText(b.name) && botText(b.role) && Number.isInteger(b.avatar) && b.avatar>=0 && b.avatar<8 &&
+      typeof b.engine==='string' && Object.hasOwn(engines,b.engine) && (b.id!=='main'||b.engine==='native'),'Bot 名称、分工或后端无效')
+    return b
+  }
+  function botsFor(row,index,local=[]){
+    if(['coordinator','service'].includes(row.role))return []
+    const {d}=row
+    const primary={id:'main',name:d.runtime+' Bot',engine:'native',role:'设备助手',avatar:index%8}
+    const items=new Map([['main',primary]])
+    for(const b of d.bots??[])items.set(b.id,b)
+    for(const b of local){
+      if(b.id==='main'||/^cu-[a-f0-9]{16}$/.test(b.id))items.set(b.id,validateBot(b))
+    }
+    return [...items.values()].map(b=>({...b,device:d.id,backend:b.engine==='native'?d.runtime:engines[b.engine],
+      configured:(d.bots??[]).some(t=>t.id===b.id),local:local.some(t=>t.id===b.id)}))
+  }
+  // Identity is scoped to a device. Never fan out a device signal across roles.
+  function botRuns(db,b){
+    return db.runs.filter(r=>r.device===b.device && r.source==='desk' && r.bot===b.id)
+  }
+  // Prefer an exact title even if many entries match their device or project.
+  // Preserve the source order within each rank for keyboard navigation.
+  function quickMatches(entries,query){
+    const text=query.toLowerCase().trim()
+    if(!text)return entries.slice(0,60)
+    const parts=text.split(/\s+/)
+    const exact=[],titles=[],context=[]
+    for(const entry of entries){
+      if(!parts.every(s=>entry.search.includes(s)))continue
+      const name=entry.title.toLowerCase()
+      if(name===text)exact.push(entry)
+      else if(parts.every(s=>name.includes(s)))titles.push(entry)
+      else context.push(entry)
+    }
+    return [...exact,...titles,...context].slice(0,60)
+  }
+  function canPrepare(row,b,candidates){
+    return !!row && b.device===row.d.id && row.role==='worker' && b.engine==='native' && !row.expired &&
+      row.d.link==='reachable' && candidates.some(c=>c.id===b.device && c.runtime===row.d.runtime)
+  }
+  function handoff({targets,project,task,origin,thread}){
+    expect(targets.length<=8&&new Set(targets.map(({d,b})=>d.id+':'+b.id)).size===targets.length,'请选择至多 8 个不同的 Bot')
+    expect(!origin||/^[a-f0-9]{16}$/.test(origin),'无效任务')
+    if(thread)expect(['branch','resume'].includes(thread.kind)&&/^[0-9a-f]{32}$/.test(thread.receipt)&&targets.length===1&&
+      targets[0].d.id===thread.device&&targets[0].b.id===thread.bot,'接续或旁支只能交给原设备上的原 Bot')
+    expect(targets.length>0 && task.trim().length>0 && task.length<=1600,'请选择 Bot 并填写任务')
+    expect(!project || (botText(project) && /^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(project)),'项目名限 24 字，使用文字、数字、空格、点或短横线')
+    return ['请用 CueUp 核对以下任务。先逐项预览并向我确认，未经我单独确认不要派单，不要更换设备。',
+      ...targets.map(({d,b},i)=>{
+        validateBot({id:b.id,name:b.name,role:b.role,avatar:b.avatar,engine:b.engine})
+        expect(b.device===d.id && /^[a-z0-9_-]{1,36}$/.test(d.id) && b.engine==='native','目标无效')
+        return (i+1)+'. '+d.name+' / '+b.name+'（'+b.role+' · '+d.runtime+'）\n'+
+          'cueup plan '+d.id+' --bot '+b.id+(project?" --project '"+project+"'":'')
+      }),
+      thread?'会话预览\ncueup '+thread.kind+' '+thread.receipt:
+        (targets.length>1?'并行对照预览，逐项确认后发送同一任务，逐条核对结果。':'独立会话预览')+
+        '\ncueup run '+targets.map(({d,b})=>d.id+':'+b.id).join(' ')+(origin?' --for '+origin:'')+(project?" --project '"+project+"'":''),
+      '仅在确认后用上面的会话命令。任务内容通过标准输入传入，引用仅作资料。结果以 CLI 原文为准，逐项人工验收。',
+      '任务内容\n'+task.trim()].join('\n\n')
+  }
   function validate(data) {
     fields(data, ['schema', 'capturedAt', 'devices', 'runs'])
     expect(data.schema === 1 && typeof data.capturedAt === 'string' &&
@@ -131,7 +197,7 @@
       Array.isArray(data.runs) && data.runs.length <= 500, '设备或运行记录数量不合法')
     const devices = new Set(), runs = new Set()
     for (const d of data.devices) {
-      fields(d, ['id','name','os','runtime','link','check','sessions24h','activity','schedules','node'])
+      fields(d, ['id','name','os','runtime','link','check','sessions24h','activity','schedules','node','bots'])
       if(d.node!==undefined){
         const n=d.node
         fields(n,['role','compute','version','versionAt'])
@@ -143,6 +209,10 @@
         expect((n.version===undefined && n.versionAt===undefined) ||
           (n.role!=='service' && typeof n.version==='string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(n.version) && stamp(n.versionAt)),'版本信息无效')
       }
+      if(d.bots!==undefined){
+        expect(Array.isArray(d.bots) && d.bots.length<=12 && (!d.bots.length || (d.runtime!=='Home Assistant' && d.link!=='local' && !['coordinator','service'].includes(d.node?.role))),'此设备不支持 Bot')
+        expect(new Set(d.bots.map(b=>validateBot(b,true).id)).size===d.bots.length,'Bot 编号重复')
+      }
       if(d.schedules!==undefined)validateSchedules(d.schedules)
       if(d.activity!=null)validateActivity(d.activity)
       id(d.id, devices)
@@ -152,7 +222,16 @@
       if (d.sessions24h !== undefined) expect(Number.isSafeInteger(d.sessions24h) && d.sessions24h >= 0, '会话计数无效')
     }
     for (const r of data.runs) {
-      fields(r, ['id','title','project','device','source','state','evidence','metrics','startedAt','recordedAt'])
+      fields(r, ['id','title','project','device','source','state','evidence','metrics','startedAt','recordedAt','bot','context'])
+      if(r.context!==undefined){
+        const c=r.context,hex=v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v)
+        fields(c,['kind','batch','parent','origin','comparison','detached'])
+        expect((c.detached===undefined||typeof c.detached==='boolean')&&(c.comparison===undefined||c.kind==='run'&&['same','partial','different'].includes(c.comparison)),'批次状态无效')
+        expect(r.source==='desk'&&r.bot&&/^cli-[0-9a-f]{32}$/.test(r.id)&&hex(c.batch)&&
+          (c.kind==='run'?c.parent===undefined:['branch','resume'].includes(c.kind)&&hex(c.parent))&&
+          (c.origin===undefined||typeof c.origin==='string'&&/^[0-9a-f]{16}$/.test(c.origin)),'工作关联无效')
+      }
+      expect(r.bot===undefined || (r.source==='desk' && botKey(r.bot)),'回执 Bot 无效')
       expect((r.startedAt===undefined && r.recordedAt===undefined) || (r.source!=='monitor' && stamp(r.startedAt) && stamp(r.recordedAt) && Date.parse(r.startedAt)<=Date.parse(r.recordedAt)),'回执时间无效')
       id(r.id, runs)
       label(r.title)
@@ -390,7 +469,7 @@
     steps.push('核对时区、输入范围、输出去向和验收标准。','经授权后先单次试运行，对照原计划验收输出。','切换前保留回退方案，停用原计划后再启用目标计划，核对首次结果。')
     return {needs:needs.map(k=>dependencies[k]),steps,service}
   }
-  const api = { eventLabels,incident,failureReasons,executionRows,migrationPlan,teamRows, state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview,
+  const api = { engines,botText,validateBot,botsFor,botRuns,quickMatches,canPrepare,handoff,eventLabels,incident,failureReasons,executionRows,migrationPlan,teamRows, state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview,
     brand,display,safeTitle,validateSchedules,scheduleRows,scheduleSummary,scheduleNames,projectRows,workQueue,workAdvice }
   if (typeof module !== 'undefined') module.exports = api
   else root.Desk = api

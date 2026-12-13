@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "cueup"
-version = "0.3.0-dev.9"
+version = "0.3.0-dev.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

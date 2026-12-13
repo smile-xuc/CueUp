@@ -250,3 +250,23 @@ fn diagnostic_brief_omits_expired_lanes() {
     assert_eq!(overview["incidents"][0]["recovered"], false);
     assert_eq!(brief::overview(&db, now + TTL + 1)["incidents"], json!([]));
 }
+
+#[test]
+fn reject_bot_configuration_that_changes_trust_or_breaks_identity() {
+    let value = serde_json::to_value(sample()).unwrap();
+    for (path, invalid) in [
+        ("/devices/1/bots/0/engine", json!("claude")),
+        ("/devices/1/bots/1/id", json!("main")),
+        ("/devices/1/bots/1/avatar", json!(10)),
+        ("/devices/1/bots/1/role", json!("https://example.invalid")),
+        ("/runs/0/bot", json!("bad key")),
+    ] {
+        let mut next = value.clone();
+        *next.pointer_mut(path).unwrap() = invalid;
+        let db: Snapshot = serde_json::from_value(next).unwrap();
+        assert!(db.validate().is_err());
+    }
+    let mut next = value;
+    next["devices"][1]["bots"][0]["command"] = json!("untrusted");
+    assert!(serde_json::from_value::<Snapshot>(next).is_err());
+}
