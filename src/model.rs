@@ -45,7 +45,9 @@ pub fn safe_title(s: &str) -> bool {
 pub fn brand(s: &str) -> String {
     static OLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i-u:\bcrewup\b)").unwrap());
     OLD.replace_all(s, "CueUp")
-        .replace("一个人，也有一支团队。", "一声令下，整个团队协同。")
+        .replace("一个人，也有一支团队。", "有想法？让团队一起上")
+        .replace("一声令下，整个团队协同。", "有想法？让团队一起上")
+        .replace("One cue. Your whole crew.", "Got an idea? Cue your crew.")
 }
 
 // Absence means not configured. Explicit null means a configured probe failed.

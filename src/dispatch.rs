@@ -139,14 +139,17 @@ pub(crate) fn reply(profile: Profile, bytes: &[u8]) -> Result<String> {
 }
 pub async fn execute(args: &[&str]) -> Result<Value> {
     let rows = config::load()?;
+    ensure!(args[0] != "send" || args.last() == Some(&"--confirm"));
+    let (options, base) = crate::guard::Options::parse(args)?;
     let Plan {
         bot,
         device: d,
         project,
         send,
-    } = parse(&rows, args)?;
+    } = parse(&rows, &base)?;
     if !send {
-        let mut plan = json!({"id":d.id,"profile":d.profile,"enabled":d.dispatch==Some(true)});
+        let r = options.request(d, &Uuid::new_v4().simple().to_string(), 1)?;
+        let mut plan = json!({"coordination":crate::guard::preview(&[r])?,"id":d.id,"profile":d.profile,"enabled":d.dispatch==Some(true)});
         if let Some(name) = project {
             plan["project"] = json!(name);
         }
@@ -161,10 +164,18 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
     ensure!(!task.is_empty() && !task.contains('\0'));
     let id = Uuid::new_v4().simple().to_string();
     let cmd = request(d.profile);
-    journal::record(&id, &d.id, "start", project, bot)?;
-    let result = ssh(d, &cmd, task.as_bytes(), 300, 1048576)
-        .await
-        .and_then(|b| reply(d.profile, &b));
+    let r = options.request(d, &id, 1)?;
+    let lease = crate::guard::acquire(std::slice::from_ref(&r))
+        .await?
+        .remove(0);
+    let result = lease
+        .run(r.resource.starts_with("write-"), async {
+            journal::record(&id, &d.id, "start", project, bot)?;
+            ssh(d, &cmd, task.as_bytes(), 300, 1048576)
+                .await
+                .and_then(|b| reply(d.profile, &b))
+        })
+        .await;
     journal::record(
         &id,
         &d.id,

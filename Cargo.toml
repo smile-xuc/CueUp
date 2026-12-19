@@ -1,6 +1,6 @@
 [package]
 name = "cueup"
-version = "0.3.0-dev.12"
+version = "0.3.0-dev.15"
 edition = "2024"
 rust-version = "1.88"
 description = "A local-first workspace for your computers, assistants and projects"
@@ -19,6 +19,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
 plist = "1.8"
 regex = "1"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

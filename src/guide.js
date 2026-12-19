@@ -1,0 +1,307 @@
+// Suggestions never submit commands. Device names, program output and file contents
+// are untrusted. Only local choices are retained and learning is opt-in.
+;window.CueGuide=function(env){
+  'use strict'
+  const {live,getData,node,button,glyph,toast,exact}=env,M=window.CueGuideModel
+  const $=id=>document.getElementById(id),modal=$('suggestions')
+  const storage='cueup.advice.v1'
+  const states={blocked:'不参与',verify:'待核实',wait:'等空闲',suggest:'可考虑'}
+  const reasons={manager:'总调度保留交互和验收',observer:'仅观察，未授权执行',service:'服务设备不接计算任务',equipment:'缺少硬件读数，请核对采集权限',os:'目标系统不匹配',offline:'主助手不可用或状态已过期',stale:'刷新后再比较实时负载',tools:'目标工具链未齐，请核对项目依赖',browser:'尚未识别受支持的浏览器',scope:'需要单独核实执行环境并批准此类资源',reservation:'已有资源预留或预算不足',power:'使用电池，建议接通电源',pressure:'CPU 忙碌或可用内存不足',load:'尚未取得负载或可用内存',size:'内存总量不足',disk:'磁盘余量不足或未知',desktop:'请确认真实桌面无人操作',plans:'有正在运行或 15 分钟内开始的工作',match:'符合当前初筛条件，执行前仍需确认'}
+  const kinds={agent:'日常助手任务',mac:'macOS · Rust 构建',windows:'Windows · 浏览器真机验证',linux:'Linux · 轻量检查',vm:'虚拟机工作',ci:'检查项目与 CI',models:'仅局域网推理',write:'对外写入与发布'}
+  const pages={suggest:'工作去向',ci:'项目与 CI',devices:'设备能力',routine:'巡检',log:'协作日志',prefs:'偏好'}
+  let page='suggest',kind='agent',project='',selected='',ci=null,ciTarget='',state={},nearby,content,menu
+  let compareCloud=false,selection=0
+  const empty=()=>({learn:false,items:[],saved:{},muted:{},idle:{}})
+  function read(){
+    if(!live)return empty()
+    try{
+      const data=JSON.parse(localStorage.getItem(storage))
+      if(data&&Array.isArray(data.items)&&data.items.every(x=>x&&Array.isArray(x.options))&&
+        ['idle','saved','muted'].every(k=>data[k]&&typeof data[k]==='object'))return data
+    }catch{}
+    return empty()
+  }
+  state=read()
+  const save=()=>{if(live)try{
+    state.items=state.items.filter(x=>x.at<=Date.now()&&Date.now()-x.at<=30*86400000)
+    localStorage.setItem(storage,JSON.stringify(state))}catch{toast('浏览器无法保存，选择只在本页有效')}}
+  const data=()=>getData()
+  const devices=()=>data().snapshot.devices
+  const name=id=>devices().find(d=>d.id===id)?.name||'已移除的设备'
+  const detail=id=>data().checks.get(id)
+  const facts=id=>detail(id)?.equipment
+  const fresh=e=>e&&Date.now()>=e.at&&Date.now()-e.at<=60000
+  const rows=()=>live?data().guide?.choices:null
+  const key=(p,k)=>window.CueTaskModel.key(['preference',p.trim(),k])
+  function list(p,k){
+    const preferred=p&&state.saved[key(p,k)]
+    return M.available(rows(),k,preferred,Date.now())
+  }
+  const amount=n=>Number.isFinite(n)?+(n/1024).toFixed(1)+' GiB':'未知'
+  const btn=(label,fn,cls='action')=>button(label,'',fn,cls)
+  const note=t=>node('p','guide-note',t)
+  function item(title,text,extra){
+    const el=node('div','guide-row'),desc=node('div')
+    desc.append(node('strong','',title),note(text));el.append(desc)
+    if(extra)el.append(extra)
+    return el
+  }
+  function call(title,text){
+    const el=node('div','guide-call')
+    el.append(node('strong','',title),note(text));return el
+  }
+  function controls(...children){
+    const el=node('div','guide-controls')
+    el.append(...children);return el
+  }
+  function select(label,values,current,change){
+    const s=node('select');s.setAttribute('aria-label',label)
+    for(const [k,v] of Object.entries(values))s.add(new Option(v,k))
+    s.value=current;s.onchange=()=>change(s.value);return s
+  }
+  function headline(d){
+    const e=facts(d.id)
+    if(d.node?.role==='service')return '家庭服务 · 仅检查可达性'
+    if(!e)return live?'尚无读数 · 检查设备授权与连接':'离线快照不含实时硬件读数'
+    return [e.chip||e.arch,e.cores?e.cores+' 核':null,amount(e.memory),fresh(e)&&!detail(d.id).equipmentFailed?'CPU '+(e.cpu==null?'未知':e.cpu+'%'):'负载待刷新'].filter(Boolean).join(' · ')
+  }
+  function summary(d){
+    return item('设备能力',headline(d),btn('查看',()=>open('devices',d.id)))
+  }
+  function hardware(){
+    if(!devices().some(d=>d.id===selected))selected=devices()[0]?.id
+    const pick=select('选择设备',Object.fromEntries(devices().map(d=>[d.id,d.name])),selected,v=>{selected=v;paint()})
+    const top=controls(pick)
+    if(live){
+      top.append(btn('刷新设备',()=>env.refresh(selected)),btn('找附近设备',discover))
+    }
+    content.append(top)
+    const device=devices().find(d=>d.id===selected)
+    if(!device)return
+    const e=facts(selected),s=detail(selected),role=device.node?.role
+    if(s?.error==='identity')content.append(call('身份待核对','暂停使用这条绑定。请在管理机核实原连接，再决定是否重新配对。'))
+    content.append(item(device.name+' · '+device.runtime,headline(device)))
+    if(e){
+      const recent=fresh(e)&&!s.equipmentFailed
+      const info=[e.os,e.arch,e.threads&&e.threads+' 线程',e.gpu].filter(Boolean).join(' · ')
+      const desc=role==='coordinator'?'保留交互编码、审查与验收':role==='observer'?'只观察 · 未开放执行权':
+        e.os==='Windows'?'优先评估 Windows 界面、缩放与浏览器兼容性':
+        e.memory&&e.memory<=8192?'优先轻量检查，保护前台体验':e.os==='macOS'?'可评估可信 macOS 构建与定时工作':'可评估轻量 Linux 验证'
+      content.append(call(desc,info),item('已发现的工具',e.tools.join(' · ')||'未识别到常见工具'))
+      content.append(item(recent?'当前余量':'上次读数 · 不参与实时决策',
+        '可用内存估计 '+amount(e.available)+' · 磁盘 '+amount(e.disk)+' · '+(e.ac==null?'供电未知':e.ac?'外接电源':'电池供电')+' · '+(e.idle==null?'桌面占用未知':e.idle?'空闲至少两分钟':'近期有交互')))
+      content.append(note(exact(new Date(e.at).toISOString())+' 采集。工具路径及系统信号不能证明项目已通过验证。'))
+      const b=M.baseline(state.idle[selected]||[],e,Date.now())
+      const on=Object.hasOwn(state.idle,selected)
+      const body=b.recheck?'最近三个可比窗口均高于原中位数至少 10 个百分点，建议排查后台进程。':
+        on?'已积累 '+b.count+' 个同供电窗口'+(b.median!=null?' · 空闲 CPU 中位数 '+b.median+'%':' · 至少需 8 个窗口'):'仅在已有刷新时记录本机浏览器内的空闲 CPU 样本，保留 14 天。'
+      content.append(item('空闲基线',e.idle==null?'当前系统无法核实前台状态，不推断空闲。':body,e.idle!=null||on?btn(on?'停用并清除':'启用对照',()=>{if(on)delete state.idle[selected];else state.idle[selected]=[];save();sync();paint()}):null))
+    }else if(live&&role!=='service')content.append(note(s?.equipmentFailed?'采集未完成。请检查 Python 3 是否可用。':'在私人设备清单启用 capabilities 并重启管理端。'))
+    if(live){
+      const help=node('details','guide-help')
+      help.append(node('summary','','如何添加另一台电脑'),note('使用管理机的「配对设备」助手，选择已有可信 SSH 连接。核对系统与设备信息后再确认。首次配对只开放观察，不保存密码。没有可信连接时，仍可在本机选择项目做检查。'))
+      content.append(help)
+      if(nearby){
+        content.append(item('附近的服务 · 未验证',nearby.note))
+        for(const [key,label] of [['computers','SSH 广播'],['services','家庭服务']])for(const n of nearby[key]||[])content.append(item(n,label+' · 名称相同也需核实身份'))
+      }
+    }
+  }
+  async function discover(){
+    if(!live||nearby?.busy)return
+    nearby={busy:true,note:'正在短时浏览本地广播…'};paint()
+    try{
+      const reply=await fetch('/api/nearby',{method:'POST',headers:{'X-CueUp':'discover'},redirect:'error',signal:AbortSignal.timeout(5500)})
+      if(!reply.ok)throw Error()
+      const v=await reply.json()
+      nearby={...v,note:v.partial?'部分发现服务不可用，可选用已有连接。':v.computers.length+v.services.length?'广播只用于辨认线索，不会自动连接。':'没有收到可显示的广播。没有广播不代表离线。'}
+    }catch{nearby={note:'未完成查找，可检查本地网络权限或稍后重试。'}}
+    if(page==='devices'&&modal.open)paint()
+  }
+  function modelPage(){
+    const valid=(data().guide?.models||[]).filter(m=>fresh(facts(m.device))&&Date.now()-detail(m.device)?.modelsAt<=60000)
+    const states={unloaded:'未加载',context:'上下文不足',untested:'需同类评测',quality:'质量未达标',memory:'余量不足',ready:'可预览',busy:'资源被占用'}
+    if(!valid.length){
+      content.append(call('暂时没有已核实的局域网模型','检查工作机许可、推理去向和服务状态。不会切换到云端或管理机。'))
+      return
+    }
+    const type=select('模型任务',{summary:'短摘要',code:'代码审查',long:'长文摘要'},selected,v=>{selected=v;paint()})
+    if(!type.value)type.value='summary'
+    const costMode=select('成本对照',{local:'仅局域网',compare:'比较已录入的云端估价'},compareCloud?'compare':'local',v=>{compareCloud=v==='compare';paint()})
+    content.append(controls(type,costMode))
+    const options=valid.filter(m=>m.task===type.value),best=options.find(m=>m.state==='ready')
+    content.append(call(best?'优先考虑 '+best.model+' · '+name(best.device):'当前没有合格模型','比较最近 30 天同类评测，至少 3 个样本、质量达 80 分后按延迟排序。容量与版本需在调用前重查。'))
+    if(compareCloud)content.append(note('仅比较同币种每千次同类任务的估价，单位为分。云端质量和数据许可需另行评估，不向云端发送内容。'))
+    for(const m of options){
+      const decision=M.compareCost(m,compareCloud)
+      const cost=decision==='unknown'?'暂无可比估价':decision==='local'?'仅使用本地候选':'本地 '+m.score.localCost+' / 云端 '+m.score.cloudCost+' · '+({checkCloud:'可评估云端方案',localLower:'本地估价更低',equal:'两者估价相同'})[decision]
+      content.append(item(m.model+' · '+name(m.device),[states[m.state],m.context+' 上下文','显存 '+amount(m.vram),m.score&&m.score.quality+' 分 · '+m.score.latencyMs+' ms · '+m.score.samples+' 样本',m.state==='ready'&&cost].filter(Boolean).join(' · ')))
+    }
+  }
+  function projectCI(){
+    const input=node('input')
+    input.type='file';input.multiple=true;input.accept='.json,.toml,.yml,.yaml,.lock';input.setAttribute('aria-label','选择项目清单与工作流')
+    const trust=select('检查来源',{external:'公开 PR 或来源未知',trusted:'我已核实这个版本'},ciTarget||'external',v=>{ciTarget=v;paint()})
+    content.append(controls(trust),note('选择 package.json、Cargo.toml、依赖锁或 GitHub Actions 的 YAML 文件。仅在此页面分析，文件不上传、不执行。'),input)
+    const inspect=async source=>{
+      const id=++selection
+      let result
+      try{
+        const files=await source()
+        if(!files.length||files.length>24||files.some(f=>!M.accepted.test(f.name)||f.size>262144))throw Error()
+        result=M.inspect(await Promise.all(files.map(async f=>({name:f.name,text:await f.text()}))))
+      }catch(e){if(e?.name==='AbortError')return;result={error:true}}
+      if(selection!==id)return
+      ciTarget='external';ci=result
+      if(page==='ci')paint()
+    }
+    input.onchange=()=>{if(input.files.length)inspect(()=>[...input.files])}
+    if(typeof window.showDirectoryPicker==='function')content.append(btn('选择项目文件夹',()=>inspect(async()=>M.scanFolder(await window.showDirectoryPicker({mode:'read'})))),
+      note('只查看项目根目录中的支持清单和 .github/workflows 下的 YAML。不会递归读取源代码。'))
+    if(ci?.error){content.append(note('未能读取清单或工作流。请单独选取 1 至 24 个支持的文件，每个不超过 256 KiB。'));return}
+    if(!ci){content.append(call('先看已有覆盖','从现有工作流确认目标系统和版本，再决定是否需要额外设备。'));return}
+    content.append(item('项目要求',[(ci.tools.join('、')||'工具待核实'),ci.nodes.length?'Node '+ci.nodes.join(' / '):'',ci.locks.length+' 份依赖锁'].filter(Boolean).join(' · ')))
+    content.append(item('声明的检查环境',ci.workflows+' 份工作流 · '+(ci.targets.join('、')||'目标待核实')+' · 尚未核对实际结果'))
+    for(const t of M.tips(ci))content.append(note(t))
+    if(live&&ciTarget==='trusted'){
+      for(const d of devices()){
+        const equipment=facts(d.id)
+        if(!equipment||detail(d.id)?.equipmentFailed||d.node?.role!=='worker')continue
+        const missing=M.missingTools(ci,equipment)
+        const reason=missing.length?'尚缺 '+missing.join('、'):'已发现相应工具，须核对版本与环境'
+        const permit=data().guide?.resources?.[d.id]?.includes('build')
+        content.append(item(d.name+' · '+equipment.os,[reason,!permit?'未授权构建':'需核实执行窗口'].join(' · '),btn('设备详情',()=>open('devices',d.id))))
+      }
+    }
+    if(ciTarget!=='trusted')content.append(call('使用隔离的托管检查','不把来源未核实的代码分发到私人网络。'))
+    else{
+      for(const [target,k] of [['macOS','mac'],['Windows','windows'],['Linux','linux']]){
+        if(ci.targets.includes(target))continue
+        content.append(item('可补验 · '+target,'未在静态声明中发现这一目标，按项目实际需求选择。',btn('核对设备',()=>{kind=k;open('suggest')})))
+      }
+    }
+    content.append(btn('清除本次分析',()=>{selection++;ci=null;ciTarget='';paint()}))
+  }
+  function routine(){
+    const db=data().snapshot,r=M.overlaps(db,live?Date.now():Date.parse(db.capturedAt))
+    content.append(call('先核对重复和忙碌时段',r.same.length+' 组同名计划 · 未来 24 小时有 '+r.peaks.length+' 组同机计划相距不超过 5 分钟。仅使用已知的下次时间。'))
+    for(const g of r.same)content.append(item(g[0].name,g.map(x=>name(x.device)+' · '+x.source).join(' / ')+'。先核对账号、时区、来源和交付对象，再决定是否复用。'))
+    for(const g of r.peaks)content.append(item(name(g[0].device)+' · '+exact(new Date(g[0].time).toISOString()),g.map(x=>x.name).join('、')+'。可评估错峰，保留原计划。'))
+    if(live)content.append(btn('查看所有计划',()=>{modal.close();$('schedules').click()}))
+  }
+  function log(){
+    const names={held:'已预留',review:'待核对写入',unknown:'结果待核实',expired:'租约超时 · 保留占用',verified:'人工核实',stopped:'已确认停止',reply:'已回复'}
+    const resource={device:'整机独占',agent:'助手',write:'独占写入',inference:'推理',desktop:'独占桌面',build:'构建',vm:'虚拟机'}
+    const ops=data().guide?.operations
+    content.append(call('共享资源与写入记录',ops?'只覆盖经过 CueUp 声明的资源。原生入口和未声明的外部操作无法强制互斥。':'未取得协调日志，不能推断资源空闲。'))
+    if(!ops?.length)content.append(note('暂无可显示记录。'))
+    for(const op of ops||[])content.append(item('#'+op.id+' · '+name(op.device)+' · '+resource[op.resource],names[op.state]+' · '+exact(new Date(op.at).toISOString())+(['unknown','expired','review'].includes(op.state)?'。先查原入口，核实结果后由管理机解除占用。':'')))
+  }
+  function prefs(){
+    if(!live){content.append(note('离线模式不使用真实偏好。'));return}
+    const on=node('input');on.type='checkbox';on.checked=state.learn
+    const label=node('label','guide-controls')
+    label.append(on,document.createTextNode('在此浏览器学习项目的设备选择'))
+    on.onchange=()=>{state.learn=on.checked;if(!on.checked)state.items=[];save();paint()}
+    content.append(label,note('默认关闭。只统计有多个合格选项时，你在生成任务单前主动改选的设备。30 天内至少 5 次且 80% 选择一致才建议记住。关闭后清空样本，保留明确偏好。'))
+    content.append(item('可用于比较的选择',state.items.filter(x=>Date.now()-x.at<=30*86400000).length+' 次 · 不记录任务正文或项目名称。'))
+    for(const [k,id] of Object.entries(state.saved))content.append(item('项目偏好 · '+k.slice(0,6),name(id)+' · 只影响同一项目和任务类别',btn('撤销',()=>{delete state.saved[k];save();paint()})))
+    content.append(controls(btn('恢复被忽略的建议',()=>{state.muted={};save();toast('已恢复')}),btn('清空选择与偏好',()=>{state.items=[];state.saved={};state.muted={};save();paint()})))
+  }
+  function suggest(){
+    const pick=select('工作类型',kinds,kind,v=>{kind=v;selected='';if(v==='ci')open('ci');else paint()})
+    content.append(controls(pick))
+    if(kind==='models'){modelPage();return}
+    if(kind==='write'){content.append(call('先核对唯一写入者','发信、对外回复、签名与发布需明确写入范围、目标和单次授权。未核实上次结果时禁止重发。'),btn('查看协作日志',()=>open('log')));return}
+    if(kind==='ci'){content.append(btn('分析本地文件',()=>open('ci')));return}
+    if(!live){content.append(note('离线报告不参与真实调度，可在「项目与 CI」分析本地文件。'));return}
+    const p=node('input');p.type='text';p.placeholder='项目（选填）';p.value=project;p.maxLength=24;p.setAttribute('aria-label','建议所属项目')
+    p.onchange=()=>{project=p.value.trim();paint()}
+    pick.parentNode.append(p,btn('刷新读数',()=>env.refresh('')))
+    const result=list(project,kind),id=result.pick?.device
+    if(!rows()){content.append(note('无法读取新建议，请检查本机服务和资源策略。'));return}
+    content.append(call(id?'优先考虑 '+name(id):'当前没有通过初筛的设备',id?'按负载、即将开始的计划与可用资源比较。仍需核实工具版本和项目权限。':'请查看设备缺口或刷新读数。不会自动改派。'))
+    for(const x of result.list){
+      const e=facts(x.device)
+      const a=data().candidates.find(c=>c.id===x.device)
+      const text=[reasons[x.reason],a&&a.dueSoon>0?'15 分钟内 '+a.dueSoon+' 项计划':'',fresh(e)&&e.available!=null?'可用约 '+amount(e.available):''].filter(Boolean).join(' · ')
+      content.append(item(name(x.device)+' · '+states[x.decision],text,btn('依据',()=>open('devices',x.device))))
+    }
+  }
+  const views={devices:hardware,suggest,ci:projectCI,routine,log,prefs}
+  function paint(){
+    if(!modal.open)return
+    const pos=content.scrollTop
+    for(const b of menu.children)b.setAttribute('aria-pressed',String(b.dataset.page===page))
+    content.replaceChildren();views[page]();content.scrollTop=pos
+  }
+  function open(tab='suggest',id=''){
+    page=tab;selected=id
+    if(!modal.open){modal.showModal();if(live)clock=setInterval(()=>{if(!document.hidden&&['suggest','devices'].includes(page))sync()},10000)}
+    paint();content.scrollTop=0
+  }
+  function compose(task,scope,options,boxes){
+    const line=node('div','guide-inline')
+    let explicit=false,tracked=false,skip=false
+    const draw=()=>{
+      line.replaceChildren()
+      const k=M.classify(task.value),p=scope.value.trim(),sid=key(p,k),choices=list(p,k)
+      const eligible=choices.candidates.map(x=>x.device).filter(id=>options.some(o=>o.d.id===id))
+      const muted=state.muted[sid]
+      const active=choices.pick?.device
+      const pattern=state.learn&&p&&!muted&&!state.saved[sid]?M.tendency(state.items,sid,k,eligible,Date.now()):null
+      const noteText=k==='ci'?'优先检查现有工作流和托管覆盖。':k==='models'?'仅局域网任务需专用模型入口，常规助手可能使用云端。':k==='write'?'请单独核实写入者与外发权限。':active?'建议 '+name(active)+' · '+kinds[k]:'没有合格候选 · '+kinds[k]
+      line.append(node('span','',noteText),btn('查看依据',()=>{kind=k;project=p;open(k==='ci'?'ci':'suggest')}))
+      const checked=options.filter((o,i)=>boxes[i].checked)
+      if(active&&checked.length===0)line.append(btn('选用',()=>{
+        const i=options.findIndex(o=>o.d.id===active&&o.b.id==='main')
+        if(i>=0&&list(p,k).pick?.device===active){boxes[i].checked=true;boxes[i].dispatchEvent(new Event('input',{bubbles:true}));draw()}
+      }))
+      const picked=checked.length===1?checked[0].d.id:null
+      if(pattern)line.append(note('最近 '+pattern.total+' 次中有 '+pattern.count+' 次选了 '+name(pattern.device)+'。是否记住这个项目的选择？'))
+      if(state.learn&&eligible.length>1&&p)line.append(btn(skip?'本次已排除 · 撤销':'这次不学习',()=>{skip=!skip;draw()}))
+      const target=pattern?.device||picked
+      if(p&&target&&eligible.includes(target)&&!muted&&!state.saved[sid])line.append(btn('记住 '+name(target),()=>{state.saved[sid]=target;save();draw()}))
+      if(pattern)line.append(btn('不再提醒',()=>{state.muted[sid]=true;save();draw()}))
+      if(state.saved[sid])line.append(btn('撤销偏好',()=>{delete state.saved[sid];save();draw()}))
+    }
+    for(const field of [scope,task])field.addEventListener('input',draw)
+    for(const box of boxes)box.addEventListener('change',()=>{explicit=true;draw()})
+    draw()
+    return {line,draw,record:targets=>{
+      const k=M.classify(task.value),p=scope.value.trim()
+      if(skip||tracked||!explicit||!p||!state.learn||targets.length!==1)return
+      const eligible=list(p,k).candidates.map(x=>x.device).filter(id=>options.some(o=>o.d.id===id))
+      state.items=M.record(state.items,key(p,k),k,eligible,targets[0].d.id,Date.now())
+      tracked=true;save()
+    }}
+  }
+  function sync(){
+    if(live){
+      let changed=false
+      for(const id of Object.keys(state.idle)){
+        const s=facts(id)
+        if(!s||detail(id)?.equipmentFailed||!Array.isArray(state.idle[id]))continue
+        const old=state.idle[id],next=M.idleSample(old,s,Date.now())
+        if(old.length!==next.length||old.at(-1)?.at!==next.at(-1)?.at){state.idle[id]=next;changed=true}
+      }
+      if(changed)save()
+    }
+    if(modal.open&&page!=='ci'&&!modal.contains(document.activeElement?.closest('input')||null))paint()
+  }
+  const head=node('div','dialog-bar')
+  head.append(glyph('tree'),node('h2','','工作建议'),button('关闭','close',()=>modal.close(),'action'))
+  menu=node('div','guide-menu')
+  for(const [k,v] of Object.entries(pages)){
+    const b=btn(v,()=>open(k));b.dataset.page=k;menu.append(b)
+  }
+  content=node('div','dialog-body')
+  modal.append(head,menu,content)
+  $('showGuide').prepend(glyph('tree'))
+  $('showGuide').onclick=()=>{document.body.classList.remove('side-open');open()}
+  modal.addEventListener('close',()=>{nearby=null})
+  window.addEventListener('storage',e=>{if(live&&e.key===storage){state=read();sync()}})
+  let clock
+  modal.addEventListener('close',()=>clearInterval(clock))
+  return {summary,open,sync,compose}
+}

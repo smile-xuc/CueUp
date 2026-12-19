@@ -25,7 +25,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
+    net::UnixListener,
     time::timeout,
 };
 use uuid::Uuid;
@@ -301,31 +301,6 @@ async fn compare<F: Future<Output = Result<String>>>(
     output["results"] = Value::Array(results);
     output
 }
-async fn follow(dir: &Path, id: &str) -> Result<Value> {
-    ensure!(identifier(id));
-    let socket = UnixStream::connect(dir.join(format!("{id}.sock"))).await?;
-    let mut buf = Vec::new();
-    timeout(
-        Duration::from_secs(330),
-        socket.take(52 * 1024 * 1024).read_to_end(&mut buf),
-    )
-    .await??;
-    let result: Value = serde_json::from_slice(&buf)?;
-    ensure!(result["batch"] == id);
-    Ok(result)
-}
-async fn deliver(listener: UnixListener, result: &Value) -> Result<()> {
-    let bytes = serde_json::to_vec(result)?;
-    let _ = timeout(Duration::from_secs(600), async {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            if socket.write_all(&bytes).await.is_ok() {
-                break;
-            }
-        }
-    })
-    .await;
-    Ok(())
-}
 async fn detach(args: &[&str], data: &[u8], batch: &str) -> Result<Value> {
     let mut cmd = std::process::Command::new(std::env::current_exe()?);
     cmd.args(args)
@@ -348,9 +323,6 @@ async fn detach(args: &[&str], data: &[u8], batch: &str) -> Result<Value> {
     Ok(json!({"batch":batch,"follow":format!("cueup follow {batch}")}))
 }
 pub async fn execute(args: &[&str]) -> Result<Value> {
-    if let ["follow", batch] = args {
-        return follow(&spaces::root("turns", false)?, batch).await;
-    }
     let confirmed = args.last() == Some(&"--confirm");
     let args = args.strip_suffix(&["--confirm"]).unwrap_or(args);
     let (args, background, worker, batch) = match args {
@@ -362,10 +334,15 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
     };
     let rows = config::load()?;
     let dir = spaces::root("turns", confirmed).ok();
-    let turns = prepare(&rows, args, &batch, dir.as_deref())?;
+    let (options, base) = crate::guard::Options::parse(args)?;
+    let turns = prepare(&rows, &base, &batch, dir.as_deref())?;
+    let reservations = turns
+        .iter()
+        .map(|t| options.request(t.target, &t.receipt, turns.len()))
+        .collect::<Result<Vec<_>>>()?;
     if !confirmed {
         return Ok(
-            json!({"preview":true,"kind":args[0],"targets":turns.iter().map(Turn::label).collect::<Vec<_>>(),"detached":background}),
+            json!({"preview":true,"coordination":crate::guard::preview(&reservations)?,"kind":args[0],"targets":turns.iter().map(Turn::label).collect::<Vec<_>>(),"detached":background}),
         );
     }
     let dir = dir.ok_or_else(|| anyhow::anyhow!("private directory"))?;
@@ -384,14 +361,22 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
     } else {
         None
     };
-    let requests = turns.iter().map(|turn| turn.perform(&dir, &data)).collect();
+    let leases = crate::guard::acquire(&reservations).await?;
+    let requests = turns
+        .iter()
+        .zip(&leases)
+        .zip(&reservations)
+        .map(|((turn, lease), r)| {
+            lease.run(r.resource.starts_with("write-"), turn.perform(&dir, &data))
+        })
+        .collect();
     let result = compare(&batch, &turns, requests).await;
     if let Some(summary) = result["comparison"].as_str() {
         // This optional receipt hint never stores or hashes a reply.
         let _ = save(&dir.join(format!("{batch}.{summary}")), b"");
     }
     if let Some(listener) = socket {
-        let sent = deliver(listener, &result).await;
+        let sent = crate::delivery::deliver(listener, &result).await;
         let _ = std::fs::remove_file(path);
         sent?;
         // Avoid writing a reply to the detached worker's closed stdout.
@@ -503,7 +488,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[tokio::test]
-    async fn compare_preserves_order_partial_failure_and_single_follow() {
+    async fn compare_preserves_order_and_partial_failure() {
         let rows = rows();
         let batch = uuid();
         let turns = prepare(&rows, &["run", "lab:main", "pc:main"], &batch, None).unwrap();
@@ -537,15 +522,5 @@ mod tests {
         assert_eq!(result["results"][0]["state"], "unknown");
         assert_eq!(result["results"][1]["reply"], "answer");
         assert!(!result.to_string().contains("sensitive"));
-        // Keep socket paths within the macOS sockaddr_un limit even with a long TMPDIR.
-        let dir = spaces::private(Path::new("/tmp").join(uuid()), true).unwrap();
-        let path = dir.join(format!("{batch}.sock"));
-        let listener = UnixListener::bind(&path).unwrap();
-        let (delivered, retrieved) = tokio::join!(deliver(listener, &result), follow(&dir, &batch));
-        delivered.unwrap();
-        assert_eq!(retrieved.unwrap(), result);
-        assert!(follow(&dir, &batch).await.is_err());
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_dir(dir).unwrap();
     }
 }

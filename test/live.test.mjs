@@ -60,8 +60,7 @@ test('刷新只接受同源的固定请求，不能指定主机或传入操作',
   const page=await response.text()
   assert.ok(page.includes('<title>CueUp · 个人多机工作台</title>'))
   assert.ok(page.includes('Cue<b>Up</b>'))
-  assert.ok(page.includes('One cue. Your whole crew.'))
-  assert.ok(page.includes('一声令下，整个团队协同。'))
+  assert.match(page, /<div class="tagline"><span>有想法？让团队一起上<\/span><span lang="en">Got an idea\? Cue your crew\.<\/span><\/div>/)
   assert.ok(page.includes('CueUp · 本地只读'))
   assert.doesNotMatch(page,/office-mac|pc-test/)
   const endpoint=base+'/api/refresh'

@@ -6,12 +6,12 @@
   const live = data.live === true && location.protocol === 'http:'
   $('pick').hidden = live
   let snapshot = display(data.snapshot)
-  let diagnostics=new Map(), sending=false, candidates=[]
+  let guide=null,diagnostics=new Map(), sending=false, candidates=[]
   let expanded='', planning=false, computeFilter='', agentFilter=''
   const roles={coordinator:'总调度',worker:'工作机',observer:'仅观察',service:'只读服务'}
   const computeLabels={cloud:'云端',lan:'局域网算力',unknown:'算力未标注'}
-  const parts={check:'连接',version:'版本',activity:'活动',schedules:'定时任务',projects:'项目'}
-  const causes={
+  const parts={models:'推理服务',equipment:'设备能力',check:'连接',version:'版本',activity:'活动',schedules:'定时任务',projects:'项目'}
+  const causes={identity:'配对身份不匹配或绑定已撤销，请核实原连接。',
     timeout:'检查超时，请稍后重试。',ssh:'SSH 检查失败，请核对设备连接和登录权限。',
     cli:'未找到可执行命令。',process:'未检测到助手进程。',listener:'未检测到 Gateway 端口监听。',
     refused:'连接被拒绝，请检查网页服务是否在端口 8123 运行。',denied:'本机拒绝了连接，请检查 CueUp 的局域网权限。',
@@ -71,13 +71,13 @@
     try{
       const stored=JSON.parse(localStorage.getItem(checkedKey)??'[]')
       checked.clear()
-      if(Array.isArray(stored))for(const id of stored)if(typeof id==='string' && /^cli-[a-f0-9]{32}$/.test(id))checked.add(id)
+      if(Array.isArray(stored))for(const id of stored)if(typeof id==='string' && /^(?:cli|tg)-[a-f0-9]{32}$/.test(id))checked.add(id)
     }catch{persistent=false}
   }
   function saveChecks(){
     if(!persistent)return
-    const ids=snapshot.runs.filter(r=>r.source==='desk' && r.state==='review' &&
-      /^cli-[a-f0-9]{32}$/.test(r.id) && checked.has(r.id)).map(r=>r.id)
+    const ids=snapshot.runs.filter(r=>r.state==='review' && checked.has(r.id) &&
+      (r.source==='desk' && /^cli-[a-f0-9]{32}$/.test(r.id) || r.source==='telegram' && /^tg-[a-f0-9]{32}$/.test(r.id))).map(r=>r.id)
     try{localStorage.setItem(checkedKey,JSON.stringify(ids))}catch{persistent=false}
   }
   readChecks()
@@ -280,6 +280,12 @@
       node('h2','',channels[active.channel]+' · '+d.name),
       pair('最近更新',time(active.lastAt)),pair('记录状态',signals[active.signal]),pair('该入口的会话数',String(active.count)),
       pair('采集时间',time(d.activity.asOf)))
+    if(active.channel==='telegram'){
+      const registered=db.runs.filter(r=>r.source==='telegram'&&r.device===d.id&&r.recordedAt)
+      detail.append(pair('已登记任务',String(registered.length)))
+      if(registered.length)detail.append(action('查看 Telegram 回执',()=>showRecords({device:d.id,kind:'receipt',source:'telegram'})))
+      else detail.append(node('p','explain','尚未收到独立任务回执。会话更新不会自动生成任务。'))
+    }
     const origin=active.channel==='telegram'?'仍在原 Telegram 对话中控制。':''
     const scope=d.runtime==='Hermes'?'会话可能跨多轮对话，未结束不代表忙碌。':'助手记录的状态不能代替交付验收。'
     detail.append(node('p','explain',origin+scope),node('small','','仅汇总数量、时间和状态，不显示正文、用户或会话标识。'))
@@ -479,7 +485,7 @@
     const foot=node('div','detailFoot')
     foot.append(node('small','','采集于 '+time(j.asOf)+(live?' · 刷新只检查状态，不重跑任务。':'')),
       actions(j.device,[j.title,j.deviceName+' · '+origin,reason,'上次执行 '+when,'下次计划 '+next,'采集于 '+time(j.asOf),advice],true))
-    foot.append(action('在工作模式打开',()=>bench.schedule(j)))
+    foot.append(action('在工作模式打开',()=>bench.schedule(j)),action('在对话中排查',()=>bench.discuss(j)))
     detail.append(reasonBlock,nextBlock,foot)
     return detail
   }
@@ -670,7 +676,7 @@
       b.onclick=()=>row.available?showSchedules('enabled',row.d.id):inspectDevice(row.d.id)
       list.append(b)
     }
-    el.append(controls,result,node('p','','按已知运行负载、数据完整性和近期计划排序。派单需单独确认。算力调度仍在规划中。'),list)
+    el.append(controls,result,node('p','','按已知运行负载、数据完整性和近期计划排序。派单需单独确认。实际设备能力与本地模型请查看「工作建议」。'),list)
     if(local.some(r=>r.enabled.length))list.append(action('迁移评估与交接清单',()=>{showSchedules('','','','',true);$('handoff').scrollIntoView({block:'nearest'})}))
   }
   function renderTeam(db,now,info){
@@ -784,7 +790,7 @@
       b.onclick=()=>go('projects',r.id,r.project)
       tasks.append(b)
     }
-    if(!jobs.length)tasks.append(node('p','muted','暂无任务回执。通过管理机派单后，状态会在这里更新。'))
+    if(!jobs.length)tasks.append(node('p','muted','暂无任务回执。通过管理机派单或在本机登记 Telegram 任务后，可在这里查看状态。'))
     left.append(projects)
     const activity=panel('最近活动','全部入口','activity')
     const rows=activityRows(db).filter(r=>!r.device.activity.stale && !info.expired)
@@ -922,7 +928,7 @@
     table.append(node('small','','右侧显示最近记录或输入延迟。点选分路查看时间和结果。'))
     if(lanes.some(l=>l.events.some(e=>['ready','rejected'].includes(e.state))))table.append(node('small','','已就绪、已拒绝均按来源状态展示，单独列出，不计入调用成功或失败。'))
   }
-  const recordKinds={call:'项目调用',job:'计划结果',receipt:'派单回执',session:'会话活动'}
+  const recordKinds={call:'项目调用',job:'计划结果',receipt:'任务回执',session:'会话活动'}
   let recordFilter={}, recordLimit=60
   function showRecords(filters={}){
     recordFilter=filters
@@ -937,7 +943,7 @@
     const all=window.Desk.executionRows(db,clock(db))
     const entries=all.filter(row=>(!f.kind||row.kind===f.kind) && (!f.device||row.device===f.device) &&
       (!f.run||row.run?.id===f.run) && (!f.lane||row.lane?.code===f.lane) && (!f.bad||row.bad) &&
-      (!f.channel||row.channel===f.channel))
+      (!f.channel||row.channel===f.channel)&&(!f.source||row.run?.source===f.source))
     $('heading').textContent='执行记录'
     $('caption').textContent='近 24 小时 · 按时间倒序，点开查看来源。会话更新和收到回执不代表任务成功。'
     $('count').replaceChildren(node('strong','',entries.length),node('span','','条可见记录'))
@@ -950,6 +956,7 @@
       input.value=f[key]||''
       input.onchange=()=>{
         if(key!=='channel')delete f.channel
+        if(key==='kind')delete f.source
         if(key==='device'||key==='kind'){delete f.run;delete f.lane}
         f[key]=input.value
         showRecords(f)
@@ -960,6 +967,7 @@
     select('device','全部设备',names)
     select('kind','全部类型',Object.entries(recordKinds))
     if(f.kind==='session')select('channel','全部入口',Object.entries(channels))
+    if(f.kind==='receipt')select('source','全部回执入口',Object.entries(source).filter(([k])=>k!=='monitor'))
     const toggle=action('仅看失败或中断',()=>showRecords({...f,bad:!f.bad}))
     toggle.setAttribute('aria-pressed',String(!!f.bad))
     filters.append(toggle,action('重置筛选',()=>showRecords()))
@@ -979,6 +987,7 @@
       const timeLabel=kind==='call'?'开始':kind==='receipt'?'回执':kind==='job'?'运行记录':'会话更新'
       const detail=[row.origin]
       if(run?.bot)detail.push(bench.name(run))
+      if(run?.source==='telegram'&&/^tg-[a-f0-9]{32}$/.test(run.id))detail.push('回执 '+run.id.slice(3,9))
       if(kind==='session')detail.push('会话信号')
       if(event){
         if(event.finishedAt)detail.push(relativeTime(event.startedAt,event.finishedAt)+' 结束')
@@ -1005,7 +1014,7 @@
     const shown=db.runs.flatMap(r=>r.metrics?.lanes??[])
     const limited=shown.some(l=>l.events.length<l.calls)||db.devices.some(d=>d.activity?.limited || d.activity?.timeline && d.activity.timeline.reduce((n,g)=>n+g.count,0)<d.activity.groups.reduce((n,g)=>n+g.count,0))
     el.append(node('p','metric-note',(limited?'部分来源仅提供近期明细。':'')+
-      '计划仅含来源保留的最近结果与上次成功，派单显示最新回执，会话按入口和时间汇总。各类记录可能来自同一任务，条数不能相加作为完成量。'))
+      '计划仅含来源保留的最近结果与上次成功，每项任务显示最新回执，会话按入口和时间汇总。各类记录可能来自同一任务，条数不能相加作为完成量。'))
   }
   let handoffOpen=location.hash==='#migration'
   const assessments=new Map()
@@ -1125,7 +1134,8 @@
     $('age').hidden=!live || !(Date.now()-Date.parse(snapshot.capturedAt)>300000 || snapshot.devices.some(d=>expired(d.id)))
   }
   const bench=window.CueWorkbench({
-    childWindow, installed:live&&data.installed===true, restoreOffline:db=>{
+    childWindow, chat:live&&data.chat===true, problem:id=>causes[diagnostics.get(id)?.error],
+    installed:live&&data.installed===true, restoreOffline:db=>{
       if(live)throw Error('live')
       const validated=display(db)
       bench.reset()
@@ -1136,7 +1146,7 @@
       resetFilters()
     },
     live, node, icon, exact, hm, moment, cadence, markChecked, versionText, currentWork, expired, pending,
-    getData:()=>({snapshot,example,tab,candidates,checked,ready:!live||!!signature,now:clock(snapshot)}),
+    getData:()=>({snapshot,example,tab,selected,expanded,candidates,guide,checks:diagnostics,checked,ready:!live||!!signature,now:clock(snapshot)}),
     render:()=>render(), device:inspectDevice, schedules:showSchedules, work:showWork, records:showRecords,
     tasks:()=>{tab='tasks';render()},refresh:id=>requestLive(id),advise:()=>{tab='overview';planning=true;render();$('routing').scrollIntoView({block:'nearest'})}
   })
@@ -1294,6 +1304,7 @@
         const db=display(result.snapshot)
         diagnostics=new Map(result.checks.map(info=>[info.id,info]))
         candidates=result.candidates??[]
+        guide=result.guide||null
         snapshot=db
         signature=next
         sending=false

@@ -93,3 +93,59 @@ test('workspace restoration validates local metadata and cannot inject tasks or 
   assert.deepEqual(s,{tabs:[a.id],active:a.id,anchor:'',recent:[],pins:[a.id],mode:'status',names:{[b.id]:'复核'}})
   assert.equal(JSON.stringify(s).includes(a.title),false)
 })
+
+test('task history traverses visits in both directions without changing quick switch semantics',()=>{
+  const items=rows(sample()),s=M.restore(null,items),nav=M.navigation()
+  const [a,b,c,d]=items.map(t=>t.id)
+  function open(id){
+    M.activate(s,id)
+    nav.visit(id)
+  }
+  function step(dir){
+    const hop=nav.target(s,dir)
+    if(!hop)return
+    nav.seek(hop.index);open(hop.id)
+    return s.active
+  }
+  for(const id of [a,b,c,c])open(id)
+  assert.equal(step(-1),b)
+  assert.equal(M.previous(s),c)
+  assert.equal(step(-1),a)
+  assert.equal(step(-1),undefined)
+  assert.equal(step(1),b)
+  assert.equal(step(1),c)
+  assert.equal(step(-1),b)
+  open(d)
+  assert.equal(step(1),undefined)
+  assert.deepEqual(s.tabs,[a,b,c,d])
+  assert.equal(step(-1),b)
+  assert.equal(step(-1),a)
+})
+test('history skips closed, missing and anchored tabs and resets on workspace replacement',()=>{
+  const items=rows(sample()),s=M.restore(null,items),nav=M.navigation()
+  const [a,b,c,d,e]=items.map(t=>t.id)
+  for(const id of [a,b,c,d,e]){M.activate(s,id);nav.visit(id)}
+  nav.forget(b);M.close(s,b)
+  s.tabs=s.tabs.filter(id=>id!==c)
+  s.anchor=d
+  const back=nav.target(s,-1)
+  assert.equal(back.id,a)
+  nav.seek(back.index);M.activate(s,back.id)
+  assert.equal(s.anchor,d)
+  assert.equal(nav.target(s,1).id,e)
+  nav.clear()
+  assert.equal(nav.target(s,1),null)
+  assert.equal(nav.target(s,-1),null)
+})
+test('history has a bounded window and distinguishes repeated visits to a task',()=>{
+  const items=rows(sample()),s=M.restore(null,items),nav=M.navigation()
+  for(let i=0;i<105;i++){
+    const id=items[i%3].id
+    M.activate(s,id);nav.visit(id)
+  }
+  assert.equal(nav.index(),99)
+  assert.equal(nav.find(5),-1)
+  assert.equal(nav.find(6),0)
+  assert.equal(nav.find(nav.token()),99)
+  assert.equal(nav.visit(s.active),'')
+})

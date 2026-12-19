@@ -6,6 +6,9 @@
   const $=id=>document.getElementById(id)
   const D=window.Desk
   const icons={
+    mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6',
+    send:'M12 20V4m-7 7 7-7 7 7',stop:'M6 6h12v12H6z',
+    mention:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0V8m0 4v2a2.5 2.5 0 0 0 5 0v-2a9 9 0 1 0-4.5 7.8',
     tasks:'M3 4h18v16H3zM9 4v16M12 9h6m-6 4h4',
     pin:'M9 3h6l-1 7 4 4v1H6v-1l4-4zM12 15v6',
     split:'M3 4h18v16H3zM12 4v16',
@@ -200,7 +203,7 @@
   }
   function gateway(lead){
     const el=$('gateway')
-    const hub=button('','',()=>lead?openDetail(lead.d.id):$('devices').click(),'hub')
+    const hub=button('','',()=>lead?focusNode(lead.d.id):$('devices').click(),'hub')
     if(lead)identify(hub,lead.d.id)
     const badge=node('span','hub-badge','主网关')
     badge.prepend(glyph('tree'))
@@ -240,12 +243,18 @@
   function branch(r,bots){
     const {d}=r
     const row=node('div','branch')
-    const device=button('','',()=>openDetail(d.id),'device-card map-node')
+    const device=button('','',()=>focusNode(d.id),'device-card map-node')
     identify(device,d.id)
-    const version=r.role==='service'?'只读服务':d.runtime+' '+versionText(d)
+    const version=d.runtime+' '+versionText(d)
     const info=label(d.name,version)
     const hint=info.firstChild
     hint.append(dot(r))
+    const bad=window.CueDialogueModel.issues({items:tasks.items()},d.id)
+    const issue=bad.find(t=>t.run?.metrics?.failed24h)||bad[0]
+    const liveTask=online(r)&&r.running[0]
+    const text=!online(r)?labelFor(r):liveTask?'执行中 · '+liveTask.title:issue?issue.label+' · '+issue.title:
+      r.role==='service'?'网页可达 · 只读':r.role==='observer'?'仅观察':r.upcoming[0]?'下次 '+moment(r.upcoming[0].nextAt,now)+' · '+r.upcoming[0].title:currentWork(r,now)[0]
+    info.append(node('small','node-work'+(issue&&online(r)&&!liveTask?' is-issue':''),text))
     device.append(machine(d),info)
     if(r.available){
       const completed=node('span','task-count','今日 '+r.done.length)
@@ -264,7 +273,7 @@
       stack.append(entry)
     }
     for(const b of bots){
-      const btn=button('','',()=>openDetail(d.id,b.id),'bot-card map-node')
+      const btn=button('','',()=>focusNode(d.id,b.id),'bot-card map-node')
       identify(btn,d.id,b.id)
       const [status,cls,note]=botStatus(r,b)
       const title=label(b.name,note)
@@ -272,7 +281,17 @@
       btn.title=d.name+' / '+b.name+' · '+status+'\n'+note
       stack.append(btn)
     }
-    row.append(device,stack)
+    const group=node('div','device-group')
+    group.append(device)
+    if(issue&&online(r)){
+      const alert=button('查看原因','next',()=>{
+        if(wide.matches)openDetail(d.id)
+        dialogue.inspect(issue)
+      },'node-issue')
+      alert.setAttribute('aria-label','查看原因 · '+issue.title)
+      group.append(alert)
+    }
+    row.append(group,stack)
     return row
   }
   let frame
@@ -307,7 +326,7 @@
         point(x,y)
       }
       connect($('gateway').firstChild,[...board.querySelectorAll('.device-card')],true)
-      for(const branch of board.querySelectorAll('.branch'))connect(branch.firstChild,[...branch.querySelectorAll('.bot-card')],false)
+      for(const branch of board.querySelectorAll('.branch'))connect(branch.querySelector('.device-card'),[...branch.querySelectorAll('.bot-card')],false)
     })
   }
   function map(){
@@ -386,10 +405,11 @@
     if(key)el.dataset.bot=key
   }
   function markSelection(){
+    const focus=dialogue.scope()
     for(const el of document.querySelectorAll('button[data-device]')){
-      const match=selection?.id===el.dataset.device
-      el.classList.toggle('in-path',match && !el.dataset.bot && !!selection.key)
-      if(match&&selection.key===el.dataset.bot)el.setAttribute('aria-current','true')
+      const match=focus.id===el.dataset.device
+      el.classList.toggle('in-path',match && !el.dataset.bot && !!focus.bot)
+      if(match&&focus.bot===el.dataset.bot)el.setAttribute('aria-current','true')
       else el.removeAttribute('aria-current')
     }
     const toggle=$('mapStats').querySelector('.feed-toggle')
@@ -556,10 +576,18 @@
     const l=rowLink(b.name,b.backend+' · '+b.role+' · '+botStatus(r,b)[0],()=>openDetail(r.d.id,b.id))
     l.prepend(face(b.avatar));return l
   }
+  function focusNode(id,key){
+    const focused=dialogue.scope()
+    if(focused.id===id&&focused.bot===key&&!focused.task)return $('toChat').click()
+    dialogue.select({id,bot:key})
+    if(wide.matches)openDetail(id,key)
+    else if(key)$('toChat').click()
+  }
   function openDetail(id,key){
     const r=byID(id),b=botBy(id,key)
     if(!r||(key&&!b))return closePanel()
     const changed=selection?.id!==id||selection?.key!==key
+    if(changed)dialogue.select({id,bot:key})
     drawer=()=>openDetail(id,key)
     const {d}=r,service=r.role==='service',lead=r.role==='coordinator'
     const el=panel(b?'Bot 详情':lead?'主网关':service?'服务详情':'设备详情',b?'bot':lead?'tree':service?'house':'devices',{id,key})
@@ -606,6 +634,7 @@
       }
       info.append(button('检查详情','devices',()=>jump(()=>env.device(id)),'action'))
       if(!lead&&!service)info.prepend(button('添加 Bot','plus',()=>editBot(id),'launch'))
+      if(live&&!service)el.append(guidance.summary(d))
       if(lead)info.prepend(button('调度建议','tree',()=>jump(()=>{mode='list';env.advise()}),'launch'))
       el.append(info)
       if(service){
@@ -718,6 +747,7 @@
     name.focus()
   }
 
+  const guidance=window.CueGuide({...env,glyph,button,toast})
   function compose(preferred,initialText='',scope='',origin='',thread=null){
     const form=popup(editor,thread?(thread.kind==='branch'?'发起旁支':'接续原会话'):'新建任务','bolt',dismiss)
     const preview=!live && getData().example
@@ -750,7 +780,24 @@
       row.append(box,face(b.avatar),label(b.name,d.name+' · '+b.backend+' · '+b.role))
       group.append(row);return box
     })
+    const help=live&&!thread?guidance.compose(task,project,options,boxes):null
+    if(help)form.insertBefore(help.line,mentions)
     form.append(group,node('p','help',preview?'虚构设备，仅演示交接流程。':'只生成交给 Codex 的任务单。任务正文不保存，执行前需逐项确认。'))
+    const res=node('select')
+    res.setAttribute('aria-label','任务资源')
+    const refreshResources=()=>{
+      const selected=options.filter((o,i)=>boxes[i].checked)
+      const own=selected.length===1?getData().guide?.resources?.[selected[0].d.id]||[]:[]
+      const current=res.value
+      res.replaceChildren(new Option('普通助手任务',''))
+      for(const k of own)res.add(new Option(({device:'独占整台设备',build:'重构建',vm:'虚拟机',desktop:'独占测试桌面'})[k]||'唯一写入 · '+k.slice(6),k))
+      if(own.includes(current))res.value=current
+      res.hidden=!own.length
+    }
+    for(const box of boxes)box.addEventListener('input',refreshResources)
+    refreshResources()
+    form.append(res)
+    let actionId=''
     const error=node('p','validation');error.setAttribute('role','alert')
     const output=node('div','handoff-output')
     const bar=node('div','dialog-actions')
@@ -762,8 +809,12 @@
         return !role || role.name!==b.name || role.role!==b.role || !canAssign(byID(d.id),role)
       })){error.textContent='设备或 Bot 状态已变化，请重新选择。';return}
       let content
-      try{content=D.handoff({targets,origin,thread,project:project.value.trim(),task:task.value})}
+      if(res.value&&(!getData().guide?.resources?.[targets[0]?.d.id]?.includes(res.value)||targets.length!==1)){error.textContent='授权已变化，请核对工作机和资源。';return}
+      if(res.value&&!actionId)actionId=crypto.randomUUID().replaceAll('-','')
+      try{content=D.handoff({targets,origin,thread,project:project.value.trim(),task:task.value,resource:res.value,actionId})}
       catch(e){error.textContent=e.message;return}
+      if(live&&window.CueGuideModel.classify(task.value)==='models'){error.textContent='仅局域网任务请使用专用模型预览。常规助手可能调用云端。';return}
+      help?.record(targets)
       const result=node('textarea')
       result.value=preview?'离线样例，不能执行。\n'+content:content
       result.readOnly=true;result.setAttribute('aria-label','任务单预览')
@@ -777,7 +828,7 @@
     },'launch')
     bar.append(button('取消','',dismiss,'action'),draft)
     form.append(error,bar,output)
-    form.oninput=()=>{output.replaceChildren();error.textContent=''}
+    form.oninput=()=>{actionId='';output.replaceChildren();error.textContent=''}
     function lookup(){
       mentions.replaceChildren()
       const end=task.selectionStart
@@ -789,6 +840,7 @@
           boxes[i].checked=true
           task.setRangeText('',end-1-hit[1].length,end,'end')
           mentions.replaceChildren()
+          refreshResources();actionId='';help?.draw()
           output.replaceChildren()
           task.focus()
         },boxes[i].checked?'check':'plus')
@@ -804,12 +856,25 @@
     task.addEventListener('click',lookup)
     task.focus()
   }
-  const tasks=window.CueTasks({...env,glyph,button,tool,label,toast,botName:eventName,
+  const tasks=window.CueTasks({...env,glyph,button,tool,label,toast,botName:eventName,focusWork:t=>dialogue.focusWork(t),
     prepare:(t,text,kind)=>compose(t.run?.bot?botBy(t.d.id,t.run.bot):null,text,t.project,t.id,kind?{kind,receipt:t.run.id.slice(4),device:t.d.id,bot:t.run.bot}:null)})
+  const dialogue=window.CueDialogue({...env,glyph,button,logo,compose,onMap,
+    context:()=>({...getData(),rows:all,items:tasks.items(),live,version:versionText,
+      expired:id=>expired(id)||(live&&Date.now()-Date.parse(db.capturedAt)>300000),problem:env.problem,
+      eligible:(r,b)=>!!b&&(canAssign(r,b)||(!live&&getData().example&&r.role==='worker'&&b.engine==='native'&&online(r)))}),
+    active:tasks.active,mark:markSelection,clear:()=>{if(selection)closePanel()},
+    detail:scope=>{
+      dialogue.close()
+      if(scope.task)return tasks.open(scope.task)
+      openDetail(scope.id,scope.bot)
+    },
+    task:tasks.open,map:()=>{mode='map';if(getData().tab!=='overview')$('overview').click();else render()}
+  })
   function update(){
     const data=getData()
     db=data.snapshot;now=data.now
     candidates=data.candidates
+    guidance.sync()
     let ordinal=0
     all=D.teamRows(db,now).map(r=>{
       const bots=D.botsFor(r,ordinal,profileFor(r.d.id))
@@ -832,6 +897,7 @@
     $('compose').hidden=!live&&!data.example
     $('autoMenu').hidden=!live
     tasks.update(data)
+    dialogue.update()
     queue=queueItems()
     buildSide()
     if(mapView){renderSummary();map()}
@@ -940,11 +1006,15 @@
   }
   sidebar(!mobile.matches)
   mobile.addEventListener('change',()=>sidebar(!mobile.matches))
+  $('toggleSide').after(logo())
   $('toggleSide').onclick=()=>sidebar($('side').inert)
   $('shade').onclick=$('closeSide').onclick=()=>sidebar(false)
   $('side').addEventListener('click',e=>{
     if(mobile.matches&&e.target.closest('button')&&!e.target.closest('.fold'))sidebar(false)
   })
+  $('side').addEventListener('click',e=>{
+    if(e.target.closest('button:not(.fold)'))dialogue.close()
+  },true)
   modal.onclose=()=>{if(!modal.open&&!isDocked())closePanel()}
   editor.onclose=()=>{
     if(editor.open)return
@@ -973,5 +1043,7 @@
       e.preventDefault();mode='map';$('overview').click();$('findBot').focus()
     }
   })
-  return {update,remember:tasks.remember,task:tasks.task,schedule:tasks.schedule,storageKey,name:eventName,sync:()=>{readLocal();render()},reset:()=>{tasks.reset();closePanel();entered=false;profiles=[];mode='map';folded.clear();$('findBot').value=''}}
+  return {update,remember:tasks.remember,task:tasks.task,schedule:tasks.schedule,storageKey,name:eventName,
+    discuss:j=>{const t=tasks.items().find(t=>t.id===window.CueTaskModel.jobKey(j));if(t)dialogue.inspect(t);else toast('同名或过期计划，请先核对来源')},
+    sync:()=>{readLocal();render()},reset:()=>{dialogue.reset();tasks.reset();closePanel();entered=false;profiles=[];mode='map';folded.clear();$('findBot').value=''}}
 }

@@ -92,7 +92,8 @@
     const next=[ctx.drafts.get(t.id),text.trim()].filter(Boolean).join('\n\n')
     if(next.length>1600){toast('超过 1600 字，请先缩短内容');return}
     ctx.drafts.set(t.id,next);modal.close();ctx.paint()
-    Array.from(document.querySelectorAll('.follow-draft')).find(f=>f.dataset.key===t.id)?.focus()
+    const field=Array.from(document.querySelectorAll('.follow-draft')).find(f=>f.dataset.key===t.id)
+    if(field){field.closest('details').open=true;field.focus()}
   }
   function reference(t){
     const body=panel('引用其他任务','copy',t)
@@ -159,7 +160,7 @@
     }
     const c=t.run?.context
     if(c?.detached){
-      body.append(help('仅后台批次可取回一次，完成后保留 10 分钟。'),command('取回结果','inbox','cueup follow '+c.batch))
+      body.append(help('结果完成后最多保留 10 分钟。取回中断可用原批次号重试，终端确认收到后停止保留。'),command('取回结果','inbox','cueup follow '+c.batch))
     }
     if(!live){status.textContent='离线示例，不会创建目录。';return}
     body.append(help('cueup 代表已安装的管理机 CLI。请勿在其他设备上运行。'))

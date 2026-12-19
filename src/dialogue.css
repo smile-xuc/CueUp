@@ -1,0 +1,192 @@
+/* Shared team composer and the conversation layer. The source stays mounted. */
+:root{--cue-height:116px;--cue-header:66px;--cue-bottom:0px;--cue-edge:var(--rail)}
+.side-closed{--cue-edge:0px}
+#desktop{padding-bottom:calc(var(--cue-height) + var(--cue-bottom))}
+#cueBar,#conversation{position:fixed;left:var(--cue-edge);right:0;bottom:var(--cue-bottom);background:var(--soft);z-index:6;border:0;border-radius:0;box-shadow:none}
+.topline>.mark{display:none}
+#cueBar{padding:9px var(--inset) max(13px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#f6f7f4 14px)}
+#cueBox{max-width:920px;margin:auto;padding:8px 11px 9px 16px;background:#fff;border:1px solid #cfdbd4;border-radius:20px;box-shadow:0 3px 13px #163e3510}
+#cueBox:focus-within{border-color:#468c76;box-shadow:0 0 0 3px #116b5610}
+.cue-line,.cue-write,#cueScope,#cueReset,#cueMic,#cueSend,.cue-head,.cue-author,.cue-ref,.cue-votes,#cueVoice,.node-issue{display:flex;align-items:center;gap:7px}
+.cue-line{font-size:12px;color:var(--weak);min-height:25px}
+#cueScope{color:var(--green);font-weight:580;max-width:72%;gap:5px}
+#cueScope .glyph,#cueReset .glyph{width:15px;height:15px}
+#cueScope span:last-child,#cueHint,.cue-head strong,.cue-head small,.node-issue span:last-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#cueScope:has(+ #cueReset:not([hidden])){background:var(--mint);border-radius:7px 0 0 7px;padding:3px 2px 3px 7px}
+#cueReset{background:var(--mint);margin-left:-7px;border-radius:0 7px 7px 0;min-height:25px;padding:0 6px;color:var(--green)}
+.cue-write{align-items:flex-end;margin-top:2px}
+#cueInput{display:block;flex:1;min-width:0;resize:none;outline:none;background:transparent;color:var(--text);padding:8px 2px 8px 0;font:400 16px/24px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;border:0;max-height:112px;min-height:40px}
+#cueInput::placeholder{color:#73837e}
+#cueSend,#cueMic,#cueBack{height:40px;width:40px;justify-content:center;flex:none;border-radius:50%}
+#cueMic,#cueBack{color:var(--green);background:#eef4f0}
+#cueSend{background:#145e4b;color:white}
+#cueSend:disabled{opacity:.35}
+#cueSend:hover:not(:disabled){background:#104636}
+#cueMic:hover,#cueBack:hover{background:#dceee5}
+#cueMic[aria-pressed=true],#cueSend[data-stop=true]{color:#a0331c;background:#ffebe6}
+#cueMic .glyph,#cueSend .glyph{width:20px;height:20px}
+#cueVoice{font-size:13px;color:#435c54;flex-wrap:wrap}
+#cueVoice:not(:empty){padding:7px 0 2px}
+.cue-pulse{height:8px;width:8px;border-radius:50%;background:#b64825}
+#cueViews{margin-left:auto;flex:none}
+#cueViews button{height:30px;gap:6px}
+#cueViews button[aria-pressed=true]{color:var(--green)}
+#cueViews button:hover{background:#f9fbf9}
+#cueViews .glyph{width:16px;height:16px}
+#conversation{top:var(--cue-header);bottom:calc(var(--cue-height) + var(--cue-bottom));display:flex;flex-direction:column;z-index:4}
+.cue-talking{overflow:hidden}
+.cue-talking #desktop main,.cue-talking #desktop footer{visibility:hidden}
+.cue-talking :is(#breadcrumb,#returnMap,#backTasks){display:none}
+.cue-talking #cueViews{margin-left:0}
+.cue-head{flex:none;width:min(100%,920px);padding:15px 22px;align-self:center;border-bottom:1px solid var(--line);gap:12px}
+.cue-head>div{min-width:0;flex:1}
+.cue-head strong,.cue-head small{display:block}
+.cue-head small,#cueClear{font-size:12px;color:var(--weak)}
+#cueClear{padding:10px 3px}
+#cueClear:hover{color:var(--green)}
+#cueStream{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:22px max(var(--inset),calc(50% - 425px)) 12px;overflow-wrap:anywhere}
+.cue-welcome{margin:clamp(16px,7dvh,76px) auto 20px;max-width:610px}
+.cue-welcome h2{font-size:clamp(19px,3.1vw,26px);font-weight:600;margin:14px 0 9px;letter-spacing:-.5px}
+#cueStream p{white-space:pre-wrap;line-height:1.8;font-size:15px;color:#31463e}
+.cue-welcome p{margin:0 0 18px}
+.cue-msg{margin-bottom:22px}
+.cue-user{margin-left:auto;max-width:84%;border-radius:17px 17px 4px 17px;background:#e3f0e9;padding:10px 16px;width:fit-content}
+.cue-author{font-size:13px;font-weight:620;margin-bottom:8px;color:#275845}
+.cue-author .mark{transform:scale(.7);margin:-5px;flex:none}
+.cue-ref{color:var(--green);font-size:13px;text-align:left;padding:7px 0;margin-top:4px}
+.cue-ref:hover{text-decoration:underline;text-underline-offset:4px}
+.cue-wait{font-size:14px;color:var(--weak)}
+.cue-approval{background:white;border:1px solid #d3dfd8;border-radius:15px;padding:15px 18px;display:grid;gap:10px}
+.cue-approval strong{font-size:14px;line-height:1.65;font-weight:560}
+.cue-approval summary{font-size:13px;cursor:pointer;color:var(--green)}
+.cue-approval details p{margin-top:8px}
+.cue-votes button{font-size:14px;border-radius:10px;padding:8px 25px;background:#f1f4f1}
+.cue-votes .cue-yes{background:#11634d;color:white}
+.cue-votes button:hover{box-shadow:0 0 0 2px #accbbf}
+#desktop .topline{padding-top:env(safe-area-inset-top);min-height:calc(56px + env(safe-area-inset-top))}
+#desktop main{scroll-padding-bottom:var(--cue-height)}
+#graphViewport{height:clamp(380px,calc(100dvh - var(--cue-height) - 282px),900px)}
+#graph{padding-block:14px 36px}
+#branches{gap:clamp(10px,1.7vh,26px)}
+.device-group{position:relative;min-width:0}
+#graph .device-card{padding-block:9px}
+#graph .device-card .brief{gap:1px}
+#graph .device-card .node-work{font-size:11.5px}
+#graph .node-work.is-issue,.node-issue{color:#a64421}
+.node-issue{font-size:11px;gap:2px;position:absolute;right:7px;bottom:4px;max-width:42%;padding:5px;border-radius:6px}
+.node-issue:hover{background:#fcefe8}
+.node-issue .glyph{width:12px;height:12px;order:2}
+.device-group:has(.node-issue) .node-work{padding-right:66px}
+.node-issue span:last-child{max-width:49px}
+[data-layout=map] #panorama{padding-top:13px}
+[data-layout=map] .map-tools{margin-bottom:10px}
+[data-layout=map] #modes{background:none;padding:0}
+[data-layout=map] #showMap{display:none}
+[data-layout=map] #showTable{padding-left:0}
+[data-layout=map] #mapStats{margin-bottom:10px}
+[data-view=tasks] #desktop{min-height:0}
+[data-view=tasks] #taskDesk{min-height:0}
+[data-view=tasks] .follow{margin-block:5px 9px;padding-block:7px}
+[data-view=tasks] #taskDesk .follow:not([open]){display:block;border:0;box-shadow:none;padding:0;margin-block:0 5px}
+[data-view=tasks] .follow summary{font-size:13px;color:var(--green);cursor:pointer;padding:6px 0}
+[data-view=tasks] .follow textarea{height:25px}
+[data-view=tasks] .follow textarea:focus{height:54px}
+#toast{bottom:calc(var(--cue-height) + 12px)}
+@media (min-width:1160px){
+  #graphViewport{height:clamp(375px,calc(100dvh - var(--cue-height) - 266px),920px)}
+}
+@media (max-width:1159px){
+  #desktop #syncTime{display:none}
+  #desktop .topline .control{margin-left:auto}
+  #cueViews button{padding-inline:11px}
+  #desktop .topline{gap:9px}
+  #graphViewport{height:clamp(420px,calc(100dvh - var(--cue-height) - 273px),920px)}
+}
+@media (max-width:980px){
+  :root{--cue-edge:0px}
+  #cueBar{padding-inline:16px}
+}
+@media (max-width:760px){
+  #scene .zoom{display:none}
+  .topline>.mark{display:flex;transform:scale(.84);margin-right:2px}
+  #cueBar{padding:6px 10px max(10px,env(safe-area-inset-bottom))}
+  #cueBox{padding:7px 8px 6px 12px;border-radius:17px}
+  #cueViews{margin-left:0}
+  #cueViews button{height:34px;padding-inline:10px;font-size:13px}
+  #desktop #breadcrumb,#desktop .topline #compose,#desktop #returnMap,#desktop #backTasks{display:none}
+  #cueScope{max-width:77%}
+  #cueReset{min-height:30px;padding-inline:9px}
+  #cueInput{padding-block:10px;font-size:16px;min-height:44px}
+  #cueMic,#cueSend{width:44px;height:44px}
+  .cue-write{gap:4px}
+  .cue-head{padding:10px 14px}
+  .cue-user{max-width:94%}
+  .cue-msg{margin-bottom:16px}
+  .cue-ref,.cue-votes button{min-height:44px}
+  .cue-line{font-size:12px}
+  #cueStream{padding-block:14px}
+  #cueVoice:not(:empty){font-size:12px}
+  .cue-welcome{margin:18px 4px}
+  #graphViewport{height:auto}
+  [data-layout=map] #panorama{padding-top:10px}
+  #desktop .map-tools{flex-wrap:nowrap}
+  .map-tools #newBot,.filter-bots kbd{display:none}
+  .map-tools .filter-bots{order:0;flex:1;height:33px}
+  .filter-bots input{font-size:16px}
+  .filter-bots input::placeholder{font-size:13px}
+  #branches{gap:0}
+  #graph .branch{padding-top:9px}
+  #graph .branch:after{top:48px}
+  #graph .branch:last-child:before{height:49px}
+  #graph .branch:not(:has(.device-card[aria-current],.in-path,.bot-card[aria-current])) .bot-stack{display:none}
+  #graph:has(.blank-map) .blank-map{margin:25px auto}
+  #graph .hub{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 9px;text-align:left}
+  #graph .hub-visual{grid-row:1/3}
+  #graph .hub strong{grid-column:2;grid-row:1}
+  #graph .hub small{display:block;grid-column:2;grid-row:2;font-size:11px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+  #graph .hub-badge{grid-row:1/3;grid-column:3}
+  #graph .hub-state{display:none}
+  .device-group:has(.node-issue) .node-work{padding-right:59px}
+  .node-issue{bottom:2px;right:6px;min-height:36px}
+  .device-card .task-count{font-size:11px}
+  .cue-talking #cueViews{margin:0}
+  #desktop .topline{gap:6px;padding-inline:14px}
+  .topline #toggleSide{width:34px;height:40px}
+  #desktop .topline .control{gap:5px}
+  #desktop .topline #pick{font-size:12px}
+  #cueBar .cue-line{min-height:27px}
+  #cueBox:has(#cueInput:focus) #cueHint{display:none}
+  [data-view=tasks] .follow{margin-block:4px}
+}
+@media(max-width:389px){
+  #desktop .topline{padding-inline:9px}
+  #cueViews button{padding-inline:7px}
+  #cueViews .glyph{display:none}
+  #cueBar{padding-inline:6px}
+  #cueInput{font-size:16px}
+  .cue-write{gap:2px}
+  #cueHint{display:none}
+  .map-node .machine-art{display:none}
+}
+@media(max-height:530px){
+  #cueBox{padding-block:4px}
+  .cue-head{padding-block:3px}
+  #cueBar{padding-block:4px}
+  .cue-head small{display:none}
+  .cue-welcome{margin-block:0}
+  [data-view=tasks] .follow:not([open]){max-height:34px}
+}
+@media(min-width:761px) and (max-height:800px){
+  #graph{padding-block:8px 28px}
+  #graph .branch .map-node{min-height:54px;padding-block:6px}
+  #graph .bot-stack,#branches{gap:7px}
+  #graph .device-card .brief{line-height:1.35}
+  #graphViewport{height:clamp(340px,calc(100dvh - var(--cue-height) - 240px),450px)}
+  #scene .zoom{bottom:5px}
+  #scene .zoom button{min-height:22px}
+}
+@media(pointer:coarse){
+  .cue-ref,.cue-votes button,#cueMic,#cueSend,#cueBack{min-width:44px;min-height:44px}
+  #cueReset,#cueScope{min-height:36px}
+  #cueReset{padding-inline:14px}
+}

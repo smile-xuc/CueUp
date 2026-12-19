@@ -1,8 +1,8 @@
 # CueUp
 
-**One cue. Your whole crew.**
+**Got an idea? Cue your crew.**
 
-一声令下，整个团队协同。
+有想法？让团队一起上
 
 A local-first workspace for your computers, AI assistants and projects. See what each machine can run and follow a project across devices without replacing your existing assistants.
 
@@ -12,7 +12,13 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ## Current development build
 
-[Work mode](http://127.0.0.1:4178/#tasks) groups tasks by status, project, device or a local group. Keep one item visible while reviewing a second, jump back to the previous tab, and prepare a separate follow-up for each task. The browser restores tab and group preferences for matching items. Drafts stay in page memory and are lost on reload. Closing a tab never cancels remote work. See the [walkthrough](work-mode.md).
+Select a device or a failed task in **全景** and ask a question in **对话**. The shared composer keeps drafts separate as you switch between devices, bots and tasks. Chinese snapshot queries work offline. Mandarin dictation produces an editable draft and requires separate consent if the browser may send audio off device. Phone and tablet layouts use the same controls. [Mobile preview](dialogue-mobile.jpg) · [Setup and privacy](dialogue.md)
+
+For free-form chat, set `CUEUP_CHAT_URL` to a trusted HTTPS Chat Completions endpoint and `CUEUP_CHAT_MODEL` to its model ID. Start `cueup serve --chat` and optionally supply authentication from a credential manager over a private pipe with `--key-stdin`. Review the question, snapshot summary and up to three previous exchanges before each call. Replies are plain text. Dispatch still requires separate CLI confirmation. The live service remains loopback-only.
+
+Open **工作建议** in the sidebar to compare device capabilities, review a project's CI declarations, find overlapping schedules and inspect resource reservations. Choose a trusted SSH alias in the macOS pairing assistant to add an observer. Equipment checks, learning, idle baselines and model access require explicit opt-in. See the [setup guide](advice.md). The CLI can coordinate exclusive resources and designated writers for declared tasks. Direct channels stay independent. The optional Ollama path compares task assessments and paired cost estimates. It never selects a cloud fallback.
+
+[Work mode](http://127.0.0.1:4178/#tasks) groups tasks by status, project, device or a local group. Keep one item visible while reviewing a second, navigate in visit order with Back and Forward or toggle between two recent tasks, and prepare a separate follow-up for each task. The browser restores tab and group preferences for matching items. Drafts stay in page memory and are lost on reload. Closing a tab never cancels remote work. See the [walkthrough](work-mode.md).
 
 Use **工作收件箱** for unread updates, work needing a response and snoozed reminders. New failures or replies bring a snoozed item back. Drag tabs to a pane edge for a horizontal or vertical split. The layout menu exports an encrypted snapshot, tab order, groups and reminder state. Restore it in an offline report on another device. A live desk only matches local tasks. Drafts, runtime sessions and permissions stay behind.
 
@@ -23,6 +29,8 @@ On wide screens, select a Bot to inspect its work beside the map. The right pane
 Roles added in the UI stay in that browser. Use the private inventory for shared definitions. A declared CLI preference cannot enable a new adapter. See the [Bot guide and example](bots.md).
 
 The manager coordinates by default. Switch to 设备列表 for the table. Each device row shows its role, agent CLI version, current work, successful schedules today and next scheduled run. Expand it for names and times. Success counts use the local calendar day and known schedule results. They cannot reconstruct unobserved history or verify delivery.
+
+For [Telegram receipts](dispatch.md#telegram-任务回执), a trusted local bridge can pass numeric routing metadata, the original timestamp and a state to `cueup telegram <device>` via stdin. Repeated reports of one message update a single receipt. CueUp does not connect to a Bot, store the message body or dispatch work from these events.
 
 Open [projects](http://127.0.0.1:4178/#projects) to inspect a failed lane, its timing, reported cause, and follow-up steps. A later success must come from the same lane and start after the failed calls ended. [Recent records](http://127.0.0.1:4178/#records) keeps call results, schedule observations, dispatch receipts and session signals separate. The [handoff checklist](http://127.0.0.1:4178/#migration) helps assess dependencies per worker. Checks stay in the page until reload and never change a schedule. Model placement remains a roadmap item.
 
@@ -76,7 +84,7 @@ Checks run on startup and manual refresh. Optional one-minute refresh runs while
 
 Run `./target/release/cueup status` for the cached snapshot, `refresh` for a fresh scan, or `plan research` to preview a destination. The dashboard has no dispatch endpoint. To allow a real one-shot request, enable `"dispatch": true` only for a trusted Hermes or OpenClaw device. Then pipe a UTF-8 task to `./target/release/cueup send research --confirm`. This can incur costs and invoke tools with the remote assistant's existing permissions. Review every request first.
 
-Preview a parallel request with `cueup run research:main test:main --project Review`. After confirming each target, append `--confirm` and pass one UTF-8 task through stdin. Use `--detach` before confirmation to collect the batch once via `cueup follow <batch>` within ten minutes of completion. Preview `cueup resume <receipt>` to continue or `cueup branch <receipt>` for a fresh conversation. Each new turn needs separate confirmation. A task's terminal, browser profile, files and outputs are opt-in local CLI tools. They run with the local user’s permissions.
+Preview a parallel request with `cueup run research:main test:main --project Review`. After confirming each target, append `--confirm` and pass one UTF-8 task through stdin. Use `--detach` before confirmation to collect the batch via `cueup follow <batch>` within ten minutes of completion. If reading fails, retry `follow` with the original batch ID. The CLI acknowledges the batch after flushing stdout. Retrying a read does not send another request to a model. Preview `cueup resume <receipt>` to continue or `cueup branch <receipt>` for a fresh conversation. Each new turn needs separate confirmation. A task's terminal, browser profile, files and outputs are opt-in local CLI tools. They run with the local user’s permissions.
 
 The CLI returns the reply directly. A private append-only journal stores receipt IDs, device IDs, phases and times. After a refresh, the project view shows up to 50 recent receipts from the last 24 hours. A reply requires review. Check the original machine before retrying after a timeout. See [dispatch](dispatch.md) and [security](../SECURITY.md).
 

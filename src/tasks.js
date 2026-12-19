@@ -14,13 +14,66 @@
   let saved=null,persistent=live
   if(live)try{saved=JSON.parse(localStorage.getItem(storeKey))}catch{persistent=false}
   let state=null,data,items=[],byId=new Map(),pending='',showBack=false
-  const changed=new Set(),folded=new Set(),drafts=new Map(),positions=new Map()
+  const changed=new Set(),folded=new Set(),drafts=new Map(),positions=new Map(),openedDrafts=new Set()
   const visible=()=>data?.tab==='tasks'
+  const trail=M.navigation()
+  const pageKey=M.key([Date.now(),Math.random()])
+  let nativeHistory=true,requestedStep=null
+  function visit(){
+    if(!data.ready)return
+    const op=trail.visit(state.active)
+    if(!nativeHistory||!op)return
+    try{
+      // Keep task identifiers, drafts and titles out of the URL and history state.
+      history[op]({...history.state,cuePage:pageKey,cueStep:trail.token()},'')
+    }catch{nativeHistory=false}
+  }
+  function travel(direction){
+    const dest=trail.target(state,direction)
+    if(!dest)return
+    if(nativeHistory&&history.state?.cuePage===pageKey&&history.state.cueStep===trail.token()){
+      requestedStep=dest.index
+      history.go(dest.index-trail.index())
+      return
+    }
+    trail.seek(dest.index)
+    choose(dest.id)
+  }
+  window.addEventListener('popstate',event=>{
+    const requested=requestedStep
+    requestedStep=null
+    if(!nativeHistory||event.state?.cuePage!==pageKey||!state)return
+    const index=trail.find(event.state.cueStep)
+    if(index<0||index===trail.index())return
+    const direction=Math.sign(index-trail.index())
+    const dest=trail.target(state,direction,index)
+    if(!dest||document.querySelector('dialog[open]')){
+      history.go(trail.index()-index)
+      return
+    }
+    if(dest.index!==index){history.go(dest.index-index);return}
+    trail.seek(index)
+    // A different view may share this step. Let hashchange render that view
+    // after restoring its task. A task toolbar jump always stays in work mode.
+    if(live&&(!visible()||location.hash!=='#tasks')&&requested!==index){
+      selectTask(dest.id)
+      return
+    }
+    choose(dest.id)
+  })
+  function navigationButtons(){
+    for(const [id,step,label] of [['taskBack',-1,'后退'],['taskForward',1,'前进']]){
+      const t=byId.get(trail.target(state,step)?.id)
+      const b=$(id)
+      b.disabled=!t
+      b.title=(t?label+'到 '+t.title:label)+' · Alt + '+(step<0?'←':'→')
+    }
+  }
   if(child)pending=child[1]
   const work=window.CueWorkTools(env,{
     items:()=>items,state:()=>state,data:()=>data,drafts,saved,
     paint:()=>{remember();draw(true)},split,save,
-    restore:s=>{state=s;query.value='';folded.clear();save();env.tasks()},
+    restore:s=>{trail.clear();state=s;query.value='';folded.clear();save();env.tasks()},
     compare:(t,other)=>{
       if(small.matches)return choose(other.id)
       remember();state.anchor='';M.activate(state,t.id);M.split(state,other.id);draw(true)
@@ -33,9 +86,9 @@
     catch{persistent=false;toast('浏览器存储不可用，改动仅本页有效')}
   }
   function reset(){
-    work.reset()
+    work.reset();trail.clear()
     state=saved=null;pending='';showBack=false;byId.clear()
-    for(const memory of [changed,folded,drafts,positions])memory.clear()
+    for(const memory of [changed,folded,drafts,positions,openedDrafts])memory.clear()
     query.value='';delete root.dataset.started;root.classList.remove('queue-open');panes.replaceChildren()
     if(dialog.open)dialog.close()
   }
@@ -67,9 +120,9 @@
     $('breadcrumb').textContent='工作模式'
     if(!items.length||!state){
       tree.replaceChildren();tabs.replaceChildren()
-      panes.replaceChildren(node('p','task-blank','当前没有可用的任务记录。请先刷新设备，或接入计划、项目监测和派单回执。'))
+      panes.replaceChildren(node('p','task-blank','当前没有可用的任务记录。请先刷新设备，或接入计划、项目监测和任务回执。'))
       $('taskCount').textContent='0'
-      $('lastTask').disabled=$('splitTasks').disabled=true
+      $('taskBack').disabled=$('taskForward').disabled=$('lastTask').disabled=$('splitTasks').disabled=true
       updateBadge()
       return
     }
@@ -96,16 +149,21 @@
     showBack=true
     go()
   }
-  function choose(id){
-    if(!byId.has(id))return
+  function selectTask(id){
     remember()
     M.activate(state,id)
     work.read(byId.get(id),false,false)
     root.classList.remove('queue-open')
-    save();env.render();list(true);tabStrip(true)
+    save()
+  }
+  function choose(id){
+    if(!byId.has(id))return
+    selectTask(id)
+    env.render();list(true);tabStrip(true)
   }
   function close(id){
     remember()
+    trail.forget(id)
     M.close(state,id)
     draw(true)
   }
@@ -171,6 +229,7 @@
   }
   function draw(reveal=false){
     if(!state||!visible())return
+    env.focusWork(byId.get(state.active))
     const focus=document.activeElement
     const typing=focus?.matches('.follow-draft')?{id:focus.dataset.key,start:focus.selectionStart,end:focus.selectionEnd}:null
     const ids=[state.anchor,state.active].filter(id=>byId.has(id))
@@ -179,6 +238,7 @@
     }
     group.value=state.mode
     updateBadge()
+    visit()
     list(reveal)
     tabStrip(reveal)
     panes.classList.toggle('split',ids.length===2)
@@ -271,6 +331,7 @@
     }
     tabs.scrollLeft=x
     if(reveal)tabs.querySelector('[aria-current]')?.parentElement.scrollIntoView({block:'nearest',inline:'nearest'})
+    navigationButtons()
     const last=M.previous(state)
     $('lastTask').disabled=!last
     $('lastTask').title=last?'切回 '+byId.get(last).title+' · Ctrl + 反引号':'切回上一个任务'
@@ -354,7 +415,7 @@
       if(r.startedAt)event('发起任务',t.origin,r.startedAt)
       event('来源状态',D.state[r.state],r.recordedAt)
       if(r.evidence&&r.state!=='accepted')event('已有说明',r.evidence)
-      if(/^cli-[a-f0-9]{32}$/.test(r.id))event('回执标识',r.id.slice(4,10))
+      if(/^(?:cli|tg)-[a-f0-9]{32}$/.test(r.id))event('回执标识',r.id.split('-')[1].slice(0,6))
     }
     const actions=node('div','task-links')
     actions.append(button(isJob?'查看原计划':monitor?'查看分路诊断':'查看原始记录','arrow',openSource,'task-detail-link'))
@@ -384,7 +445,14 @@
     }
     box.append(upper,body)
     if(!t.ambiguous&&(live||data.example)){
-      const composer=node('div','follow')
+      const composer=node('details','follow')
+      const summary=node('summary','','跟进草稿')
+      composer.open=openedDrafts.has(t.id)
+      composer.ontoggle=()=>{
+        if(!composer.isConnected)return
+        if(composer.open)openedDrafts.add(t.id)
+        else openedDrafts.delete(t.id)
+      }
       const field=node('textarea','follow-draft')
       field.value=drafts.get(t.id)||''
       field.dataset.key=t.id
@@ -399,10 +467,12 @@
       field.oninput=()=>{
         if(field.value)drafts.set(t.id,field.value)
         else drafts.delete(t.id)
+        summary.textContent=field.value?'跟进草稿 · 已暂存':'跟进草稿'
         handoff.disabled=!field.value.trim()
       }
       wrap.append(node('small','','仅本页 · 刷新页面后清空'),handoff)
-      composer.append(field,wrap)
+      if(field.value)summary.textContent='跟进草稿 · 已暂存'
+      composer.append(summary,field,wrap)
       box.append(composer)
     }
     return box
@@ -427,13 +497,16 @@
     if(e.key==='Enter'&&!e.isComposing)tree.querySelector('.q-task')?.click()
     if(e.key==='Escape'&&!query.value)root.classList.remove('queue-open')
   }
-  for(const [id,icon,fn] of [['lastTask','swap',previous],['splitTasks','split',split],['showQueue','menu',toggleQueue]]){
+  for(const [id,icon,fn] of [['taskBack','back',()=>travel(-1)],['taskForward','arrow',()=>travel(1)],['lastTask','swap',previous],['splitTasks','split',split],['showQueue','menu',toggleQueue]]){
     $(id).append(glyph(icon));$(id).onclick=fn
   }
   document.addEventListener('keydown',e=>{
     if(!visible()||document.querySelector('dialog[open]')||e.isComposing)return
     if(e.ctrlKey&&e.code==='Backquote'){e.preventDefault();previous();return}
-    if(e.target.closest('input,textarea,select'))return
+    if(e.target.closest('input,textarea,select,[contenteditable]'))return
+    if(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&['ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();travel(e.key==='ArrowLeft'?-1:1);return
+    }
     if(e.key==='/'&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
       e.preventDefault()
       if(small.matches)root.classList.add('queue-open')
@@ -441,5 +514,5 @@
     }
     if(e.key==='Escape')root.classList.remove('queue-open')
   })
-  return {update,remember,reset,open:enter,buckets:work.buckets,notice:work.notice,read:work.read,readAll:work.readAll,defer:work.defer,task:r=>enter(M.runKey(r)),schedule:j=>enter(M.jobKey(j))}
+  return {update,remember,reset,items:()=>items,active:()=>byId.get(state?.active),open:enter,buckets:work.buckets,notice:work.notice,read:work.read,readAll:work.readAll,defer:work.defer,task:r=>enter(M.runKey(r)),schedule:j=>enter(M.jobKey(j))}
 }

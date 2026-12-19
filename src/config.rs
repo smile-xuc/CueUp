@@ -38,6 +38,8 @@ pub enum Plugin {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Target {
+    #[serde(skip)]
+    pub linked: Option<String>,
     #[serde(default)]
     pub bots: Vec<crate::model::Bot>,
     pub id: String,
@@ -53,6 +55,10 @@ pub struct Target {
     pub address: Option<Ipv4Addr>,
     #[serde(default, deserialize_with = "crate::model::present")]
     pub observe: Option<bool>,
+    #[serde(default, deserialize_with = "crate::model::present")]
+    pub capabilities: Option<bool>,
+    #[serde(default)]
+    pub lan_inference: bool,
     #[serde(default, deserialize_with = "crate::model::present")]
     pub dispatch: Option<bool>,
     #[serde(default, deserialize_with = "crate::model::present")]
@@ -135,6 +141,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Target>> {
             row.plugins.is_empty() || (row.profile == Profile::Local && row.plugins.len() == 1)
         );
         ensure!(row.compute.is_none() || (row.agent() && row.dispatch == Some(true)));
+        ensure!(row.profile != Profile::HomeAssistant || row.capabilities.is_none());
+        ensure!(
+            !row.lan_inference || (row.profile == Profile::Linux && row.capabilities == Some(true))
+        );
         ensure!(row.agent() || (row.dispatch.is_none() && row.observe.is_none()));
         ensure!(row.profile == Profile::Local || row.agent() || row.schedules.is_none());
         if let Some(labels) = &row.launch_agents {
@@ -150,11 +160,13 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Target>> {
     Ok(rows)
 }
 pub fn load() -> Result<Vec<Target>> {
-    match fs::read(directory()?.join("devices.json")) {
+    let mut rows = match fs::read(directory()?.join("devices.json")) {
         Ok(b) => parse(&b),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             parse(r#"[{"id":"local","name":"这台电脑","profile":"local"}]"#.as_bytes())
         }
         Err(e) => Err(e.into()),
-    }
+    }?;
+    crate::nearby::extend(&mut rows)?;
+    Ok(rows)
 }

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src __CONNECT__; style-src 'unsafe-inline'; script-src 'sha256-__DIGEST__'; base-uri 'none'; form-action 'none'">
 <title>CueUp · 个人多机工作台</title>
 <style>__STYLE__</style>
@@ -13,7 +13,7 @@
   <div class="wordmark brand">
     <span id="cueLogo" class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Cue<b>Up</b></span><button id="closeSide" aria-label="关闭导航"></button>
   </div>
-  <div class="tagline"><span lang="en">One cue. Your whole crew.</span><span>一声令下，整个团队协同。</span></div>
+  <div class="tagline"><span>有想法？让团队一起上</span><span lang="en">Got an idea? Cue your crew.</span></div>
   <button id="quickOpen" aria-keyshortcuts="Meta+k Control+k"><span>快速查找</span><kbd></kbd></button>
   <nav aria-label="工作台视图">
     <button id="overview">调度中心</button>
@@ -24,6 +24,7 @@
     <button id="records">执行记录</button>
     <button id="activity">会话活动</button>
     <button id="devices">设备管理</button>
+    <button id="showGuide" aria-haspopup="dialog">工作建议</button>
   </nav>
   <div class="side-title">设备与 Bot<button id="addBot" aria-label="添加 Bot" title="添加 Bot"></button></div>
   <div id="fleet"></div>
@@ -35,6 +36,10 @@
   <button id="returnMap" hidden>返回全景</button>
   <button id="backTasks" hidden>返回工作模式</button>
   <strong id="breadcrumb"></strong>
+  <div class="segment" id="cueViews" role="group" aria-label="工作台主视图">
+    <button id="toMap" aria-controls="panorama">全景</button>
+    <button id="toChat" aria-controls="conversation">对话</button>
+  </div>
   <span id="syncTime"></span>
   <div class="control">
     <button class="import" id="pick">导入快照</button><input hidden id="file" type="file" accept=".json,application/json">
@@ -70,6 +75,10 @@
     <div class="task-main">
       <div class="task-strip">
         <button id="showQueue" aria-label="打开任务队列"></button>
+        <div class="task-nav" role="group" aria-label="任务访问历史">
+          <button id="taskBack" aria-label="任务后退" aria-keyshortcuts="Alt+ArrowLeft" disabled></button>
+          <button id="taskForward" aria-label="任务前进" aria-keyshortcuts="Alt+ArrowRight" disabled></button>
+        </div>
         <div id="taskTabs" aria-label="打开的任务"></div>
         <button id="lastTask" title="切回上一个任务" aria-label="切回上一个任务"></button>
         <button id="workspaceTools" aria-label="工作区布局与恢复" title="工作区布局与恢复"></button>
@@ -145,8 +154,32 @@
     <aside aria-live="polite" id="detail"></aside>
   </div>
 </main>
-<footer class="wrap"><span>CueUp · 本地只读 · v0.3.0-dev.12</span><span id="date" aria-live="polite"></span></footer>
+<footer class="wrap"><span>CueUp · 本地只读 · v0.3.0-dev.15</span><span id="date" aria-live="polite"></span></footer>
+<section id="conversation" aria-label="团队对话" hidden>
+  <div class="cue-head">
+    <button id="cueBack" aria-label="回到刚才的工作"></button>
+    <div><strong id="cueTitle"></strong><small id="cueSource"></small></div>
+    <button id="cueClear" aria-label="清空当前对话" title="清空当前对话">清空</button>
+  </div>
+  <div id="cueStream" role="log" aria-live="polite" aria-relevant="additions"></div>
+</section>
+<section id="cueBar" aria-label="常驻对话框">
+  <div id="cueBox">
+    <div class="cue-line">
+      <button id="cueScope" aria-label="查看当前对象"></button>
+      <button id="cueReset" aria-label="清除当前目标，回到团队" hidden></button>
+      <span id="cueHint"></span>
+    </div>
+    <div class="cue-write">
+      <textarea id="cueInput" rows="1" autocomplete="off" maxlength="1600" aria-label="给团队下达指令" placeholder="有想法？让团队一起上"></textarea>
+      <button id="cueMic" aria-label="语音输入" aria-pressed="false" title="语音输入"></button>
+      <button id="cueSend" aria-label="发送" title="发送" disabled></button>
+    </div>
+    <div id="cueVoice" role="status"></div>
+  </div>
+</section>
 </div>
+<dialog id="suggestions" aria-label="工作建议"></dialog>
 <dialog id="panel" aria-labelledby="panelTitle"></dialog>
 <dialog id="workTools" aria-labelledby="toolTitle"></dialog>
 <dialog id="groupDialog" aria-label="设置工作组"></dialog>

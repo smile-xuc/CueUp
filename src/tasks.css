@@ -149,3 +149,20 @@
  .task-strip #showQueue{display:flex;align-items:center;gap:5px;width:auto;padding:0 4px;font-size:12px}
  .task-strip #showQueue:after{content:'队列'}
 }
+.task-nav{display:flex;align-items:center;gap:2px;margin-left:10px;padding-right:8px;border-right:1px solid var(--line)}
+.task-nav button{display:grid;place-items:center;border-radius:7px;width:30px;height:30px;color:var(--green)}
+.task-nav button:disabled{opacity:.32;cursor:default;background:none}
+.task-nav .glyph{width:17px;height:17px}
+@media(max-width:1300px){
+ .task-nav{margin-left:1px;padding-right:4px}
+}
+@media(max-width:800px){
+ .task-nav{gap:0;padding-right:2px}
+ .task-nav button{width:27px;height:32px}
+ .task-strip{gap:3px}
+ .task-tab{max-width:min(148px,calc(100vw - 220px))}
+}
+@media(max-width:380px){
+ #lastTask{display:none}
+ .task-tab{max-width:calc(100vw - 184px)}
+}

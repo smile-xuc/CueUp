@@ -105,6 +105,8 @@ fn activity(raw: &str, profile: Profile, at: i64) -> Result<Activity> {
 pub enum Part {
     Check,
     Version,
+    Equipment,
+    Models,
     Activity,
     Schedules,
     Projects,
@@ -112,6 +114,8 @@ pub enum Part {
 
 pub enum Update {
     Version(Option<String>),
+    Equipment(Option<crate::equipment::Equipment>),
+    Models(Option<Vec<crate::inference::Model>>),
     Check {
         link: &'static str,
         check: &'static str,
@@ -127,6 +131,12 @@ pub fn plan(row: &Target, projects: &[Project]) -> Vec<Part> {
     let mut parts = vec![Part::Check];
     if row.profile != Profile::HomeAssistant {
         parts.push(Part::Version);
+        if row.capabilities == Some(true) {
+            parts.push(Part::Equipment);
+            if crate::guard::Policy::get().is_ok_and(|p| crate::inference::enabled(row, &p)) {
+                parts.push(Part::Models)
+            }
+        }
     }
     if row.observe == Some(true) {
         parts.push(Part::Activity);
@@ -141,9 +151,23 @@ pub fn plan(row: &Target, projects: &[Project]) -> Vec<Part> {
 }
 
 pub async fn sample(row: &Target, projects: &[Project], part: Part) -> Update {
+    if row.linked.is_some() && !crate::nearby::trusted(row).await {
+        return match part {
+            Part::Version => Update::Version(None),
+            Part::Equipment => Update::Equipment(None),
+            _ => Update::Check {
+                link: "unknown",
+                check: "unknown",
+                sessions: None,
+                error: Some("identity"),
+            },
+        };
+    }
     match part {
         Part::Check => check(row).await,
         Part::Version => Update::Version(version(row).await),
+        Part::Models => Update::Models(crate::inference::sample(row).await.ok()),
+        Part::Equipment => Update::Equipment(crate::equipment::probe(row).await.ok()),
         Part::Activity => {
             let command = probe(row.profile, true);
             let data = ssh(row, &command, &[], 22, 8192)

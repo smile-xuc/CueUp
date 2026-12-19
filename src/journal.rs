@@ -81,14 +81,16 @@ pub fn record(
 }
 
 pub fn decorate(mut db: Snapshot) -> Result<Snapshot> {
+    let time = now();
     if let Some(file) = open(false)? {
         let len = file.metadata()?.len();
         let mut bytes = vec![0; len.min(65536) as usize];
         file.read_exact_at(&mut bytes, len.saturating_sub(65536))?;
-        merge(&mut db, &bytes, now());
+        merge(&mut db, &bytes, time);
         crate::sessions::annotate(&mut db);
-        db.validate()?;
     }
+    crate::telegram::annotate(&mut db, time)?;
+    db.validate()?;
     Ok(db)
 }
 

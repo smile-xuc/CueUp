@@ -27,6 +27,12 @@ pub struct Diagnostic {
     pub check_ms: Option<u64>,
     pub version_ms: Option<u64>,
     pub version_failed: bool,
+    pub equipment: Option<crate::equipment::Equipment>,
+    pub equipment_failed: bool,
+    #[serde(skip)]
+    pub models: Option<Vec<crate::inference::Model>>,
+    pub models_at: i64,
+    pub models_failed: bool,
     pub activity_ms: Option<u64>,
     pub schedules_ms: Option<u64>,
     pub projects_ms: Option<u64>,
@@ -80,6 +86,17 @@ impl Live {
                 }
                 info.check_ms = Some(elapsed);
                 info.error = error;
+            }
+            Update::Models(value) => {
+                info.models_at = now();
+                info.models_failed = value.is_none();
+                info.models = value;
+            }
+            Update::Equipment(value) => {
+                info.equipment_failed = value.is_none();
+                if value.is_some() {
+                    info.equipment = value;
+                }
             }
             Update::Version(value) => {
                 info.version_ms = Some(elapsed);

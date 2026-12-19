@@ -4,6 +4,45 @@
 
 一个实际场景贯穿每轮评估。用户从手机联系某台机器的助手，回到桌前能看见发生了什么。断开工作台后，原对话仍能独立运行。只有拿到执行标识和可验证的证据，才进一步讨论接管或验收。
 
+## 从异常处理到远程桌面
+
+以下是[跨端处理方案](incident-workspace.md)的设计依据。尚未启用移动写入、屏幕采集或键鼠控制。
+
+| 官方参考 | 建议采用 | 需要实测 |
+| --- | --- | --- |
+| MDN [available](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/available_static)、[processLocally](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/processLocally) 与 [VisualViewport](https://developer.mozilla.org/en-US/docs/Web/API/VisualViewport) | 已接入普通话本机能力检查、识别范围提示和可视区域变化处理。没有自动安装语言包 | 覆盖识别回调、拒绝、切换、窄屏和横竖屏。实体手机的授权、中文听写准确率和输入法遮挡需按浏览器复核 |
+| [Android 自适应列表与详情](https://developer.android.com/develop/ui/views/layout/responsive-adaptive-design-with-views) | 按可用宽度决定单栏或并排，跨布局保留同一条记录 | 平板分屏、旋转、系统返回、键盘弹起时不丢草稿 |
+| [MDN 语音识别](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition) 和 [Android SpeechRecognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer) | 网页识别的兼容性和处理位置受实现影响。只在确认支持端侧识别及相应语言后显示本地听写。文字框兼容系统输入法 | 中文与设备英文名混说、拒绝麦克风、缺语言包、断网、切设备、迟到的转写和后台恢复。转写不能自动确认操作 |
+| [WebAuthn](https://developer.mozilla.org/en-US/docs/Web/API/Web_Authentication_API) 和 [OWASP 操作授权](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) | 使用独立 HTTPS 入口，在管理端校验用户、设备、具体动作和有效期 | 旧页面、改目标、双击、撤销配对、重放确认均不能产生重复动作 |
+| [Apple ScreenCaptureKit](https://developer.apple.com/videos/play/wwdc2022/10156/) 和 [Windows.Graphics.Capture](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture) | 优先授权某个应用窗口，按需取一帧。屏幕读取、远程输入各自判断 | 拒绝权限、窗口关闭、换显示器、锁屏后清空画面 |
+| [XDG ScreenCast](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) 和 [RustDesk 的 Linux 说明](https://rustdesk.com/docs/en/client/linux/) | Wayland 已登录会话优先测 Portal 与 PipeWire。记住选择取决于桌面后端 | 必须在实际合成器验证登录、无人值守、合盖和重启，不能按系统名称宣称支持接管 |
+| [RustDesk 客户端](https://rustdesk.com/docs/en/client/) 和 [macOS 授权](https://rustdesk.com/docs/en/client/mac/) | 先评估调用独立客户端完成全桌面接管。CueUp 保留事项和返回位置 | 安卓唤起、目标校验、能否确认会话结束。无法验证时保持待核实 |
+| [WebRTC 直连与中继](https://webrtc.org/getting-started/peer-connections) 和 [Guacamole 架构](https://guacamole.apache.org/doc/gug/guacamole-architecture.html) | 首选节点直接向平板发送视频。已有 VNC 等服务时可选专用网关 | 核对是否同一物理桌面、断网行为、网关带宽、转码负载与数据路径 |
+
+## 从发现设备到推荐工作方式
+
+2026-12-17 更新。下表记录[产品设计](discovery.md)的来源、裁剪和验证方法。已落地的范围见[工作建议指南](advice.md)。上游的配置规模、成本与用户偏好不作为 CueUp 默认值。
+
+| 参考 | 取舍 | 验证场景 |
+| --- | --- | --- |
+| [Tw93 的六机分工原文](https://tw93.fun/notes/2132134802128355726) | 保留主机交互、外部单写者、独占测试设备、共享日志和空闲对照的思想。并发取决于实际负载和验证，分离签名与普通构建。 | 两个入口同时请求写入，只有一个持有者。旧结果未知时不能另派。便携设备可只贡献基线。 |
+| [Apple 本地网络隐私](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)和 [Home Assistant 配置流程](https://developers.home-assistant.io/docs/config_entries_config_flow_handler/) | 用户主动选择后才短时查找特定类型的广播。把发现、身份核对、去重、授权拆开。 | 拒绝权限仍能使用本机。同一身份换地址不重复接入，同名新设备不会继承权限。 |
+| [Kubernetes 调度框架](https://kubernetes.io/docs/concepts/scheduling-eviction/scheduling-framework/) | 采用先排除、再比较、最后预留和失败释放的顺序。个人工作台不依赖集群。 | 一台设备上有多个 Bot 和一台虚拟机，容量只算一次。某项资源抢占失败时释放其余预留。 |
+| [GitHub runner 标签与组](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/use-in-a-workflow)、[安全边界](https://docs.github.com/en/actions/reference/security/secure-use)和[计费说明](https://docs.github.com/en/billing/concepts/product-billing/github-actions) | 标签可以表达匹配条件，不能证明隔离。公开项目使用标准托管机与私有项目的计费条件不同，不能直接套用迁移收益。 | 外来 PR 永远不选择私人 runner。已在标准托管环境覆盖的公开检查不计作迁回后的账单节省。 |
+| [Microsoft HAX 行为学习](https://www.microsoft.com/en-us/haxtoolkit/guideline/learn-from-user-behavior/)和[谨慎调整](https://www.microsoft.com/en-us/haxtoolkit/guideline/update-and-adapt-cautiously/) | 观察到的倾向先供用户确认。提供项目范围、原因、纠正与撤销。样本门槛是 CueUp 的试验设计。 | 连续五次只有一个候选时不学习。主动改选可形成建议，撤销后不再影响其他任务。 |
+| [Windows 会话信息](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfow)和[信息类型](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ne-wtsapi32-wts_info_class) | 用物理控制台会话时间估计空闲，身份字段不回传。 | 会话切换、权限不足、最后输入早于登录时保持未知。 |
+| [Ollama 当前运行模型](https://docs.ollama.com/api/ps)、[清单](https://docs.ollama.com/api/tags)和[生成接口](https://docs.ollama.com/api/generate) | 参考已加载模型、显存占用和上下文的实际读数，结合版本与任务评估。模型服务的地址或模型清单不足以证明数据边界。 | 有模型但无可比质量记录时先建议评估。[隔离测试](../test/guide.test.mjs)验证版本变化、断线时不发生成请求。实际服务的数据去向须另行核实。 |
+
+## 断线、重复投递与任务切换
+
+2026-12-15 对照上游发布记录与改动提案，以下三项已在 CueUp v0.3.0-dev.13 实现。引用的 PR 说明所研究的场景，不代表上游稳定版已经包含该功能。
+
+| 参考 | CueUp 的取舍 | 合成数据验收 |
+| --- | --- | --- |
+| [OpenClaw 部分确认后的恢复](https://github.com/openclaw/openclaw/pull/216540)和 [HAPI v0.37.3 会话回执协议](https://github.com/tiann/hapi/releases/tag/v0.37.3) | 后台批次按完整输出确认。结果仅在本机进程内保留，十分钟到期。 | 读完即断开、错误批次、刷新输出失败，原批次仍可取回。确认后停止提供结果。 |
+| [Paperclip Telegram 重复投递与压力场景](https://github.com/paperclipai/paperclip/pull/24602)和 [OpenClaw 中断的 Telegram 命令](https://github.com/openclaw/openclaw/pull/221911) | 由现有入口上报最小元数据，按 Bot、聊天和消息标识去重。原入口决定是否执行。 | 同一消息报三次只有一条回执，八路并发得到相同标识。不同聊天、Bot 或消息保留独立记录。 |
+| [Hermes 桌面会话访问顺序](https://github.com/NousResearch/hermes-agent/pull/169475) | 前进、后退按访问顺序移动，保留最近两项快速切换和分栏参照。 | 依次访问 A、B、C，后退两次回 A，前进至 B。检查草稿与分栏，关闭任务后跳过对应位置。 |
+
 ## Mira 的助手全景与 CueUp 的设备层
 
 [Mira 官方文档](https://mira.pro/docs/bots)介绍了协调者、助手与底层 Agent 的关系。[体验文章](https://mp.weixin.qq.com/s/z5Sq51_EPDLVLwXBfVi-5A)展示了助手列表、全景、对话和引用。CueUp 参考了导航、角色辨识和选择助手的交互。品牌、色板与设备图标继续使用 CueUp 原有组件。

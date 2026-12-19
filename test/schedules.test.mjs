@@ -89,6 +89,19 @@ test('真实报告不加载合成数据，旧名称只在显示层和回执读�
   assert.equal(old.runs[0].project,'CrewUp')
 })
 
+test('旧快照中的标语只在显示时更新，保留原始任务名称',()=>{
+  for(const [before,after] of [
+    ['一个人，也有一支团队。','有想法？让团队一起上'],
+    ['一声令下，整个团队协同。','有想法？让团队一起上'],
+    ['One cue. Your whole crew.','Got an idea? Cue your crew.']
+  ]){
+    const snapshot=sample()
+    snapshot.runs[0].title=before
+    assert.equal(Desk.display(snapshot).runs[0].title,after)
+    assert.equal(snapshot.runs[0].title,before)
+  }
+})
+
 test('Python 在来源机器过滤正文和标识，保留中文，避免错误输出',()=>{
   const result=execFileSync('python3',['-I','-B','-c',String.raw`
 import importlib.util, sys, json, hashlib, plistlib

@@ -23,8 +23,10 @@ struct Progress {
     #[serde(flatten)]
     live: crate::refresh::Live,
     candidates: Vec<crate::routing::Candidate>,
+    guide: Option<serde_json::Value>,
 }
 struct Desk {
+    chat: Option<crate::chat::Gateway>,
     scans: Arc<Refresh>,
     decorate: fn(Snapshot) -> Result<Snapshot>,
     host: String,
@@ -36,12 +38,23 @@ impl Desk {
         live.snapshot = (self.decorate)(live.snapshot)?;
         Ok(if progress {
             let candidates = crate::routing::candidates(&live.snapshot, model::now());
-            serde_json::to_vec(&Progress { live, candidates })?
+            let guide = crate::guide::build(&live, &candidates).ok();
+            serde_json::to_vec(&Progress {
+                live,
+                candidates,
+                guide,
+            })?
         } else {
             serde_json::to_vec(&live.snapshot)?
         })
     }
-    async fn handle<B>(self: Arc<Self>, req: Request<B>) -> Reply {
+    async fn handle<B: hyper::body::Body<Data = Bytes> + Unpin>(
+        self: Arc<Self>,
+        req: Request<B>,
+    ) -> Reply
+    where
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
         let h = req.headers();
         let method = req.method();
         if !one(h, "host", &self.host) || req.uri().authority().is_some() {
@@ -54,10 +67,81 @@ impl Desk {
             (&Method::GET, "/") => response(
                 200,
                 "text/html",
-                report::page(&self.scans.read().snapshot, true, false),
+                report::page(
+                    &self.scans.read().snapshot,
+                    true,
+                    false,
+                    self.chat.is_some(),
+                ),
             ),
             (&Method::GET, "/healthz") => response(200, "text/plain", "CueUp"),
             (&Method::GET, "/favicon.ico") => error(204),
+            (&Method::POST, "/api/chat") => {
+                let Some(gateway) = &self.chat else {
+                    return error(404);
+                };
+                if !one(h, "origin", &self.origin)
+                    || !one(h, "x-cueup", "confirm-chat")
+                    || !one(h, "content-type", "application/json")
+                    || h.contains_key("transfer-encoding")
+                {
+                    return error(403);
+                }
+                let Some(size) = h
+                    .get("content-length")
+                    .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
+                else {
+                    return error(400);
+                };
+                if size == 0 || size > crate::chat::LIMIT {
+                    return error(413);
+                }
+                static SLOT: Semaphore = Semaphore::const_new(1);
+                let Ok(_permit) = SLOT.try_acquire() else {
+                    return error(429);
+                };
+                let Ok(Ok(body)) = timeout(
+                    Duration::from_secs(4),
+                    Limited::new(req.into_body(), crate::chat::LIMIT).collect(),
+                )
+                .await
+                else {
+                    return error(400);
+                };
+                let bytes = body.to_bytes();
+                if bytes.len() != size {
+                    return error(400);
+                }
+                let Ok(query) = crate::chat::Query::parse(&bytes) else {
+                    return error(400);
+                };
+                match gateway.reply(query).await {
+                    Ok(answer) => response(
+                        200,
+                        "application/json",
+                        serde_json::json!({"answer":answer}).to_string(),
+                    ),
+                    Err(_) => error(502),
+                }
+            }
+            (&Method::POST, "/api/nearby") => {
+                if !one(h, "x-cueup", "discover")
+                    || !one(h, "origin", &self.origin)
+                    || h.contains_key("transfer-encoding")
+                    || (h.contains_key("content-length") && !one(h, "content-length", "0"))
+                {
+                    return error(403);
+                }
+                static BROWSE: Semaphore = Semaphore::const_new(1);
+                let Ok(_permit) = BROWSE.try_acquire() else {
+                    return error(429);
+                };
+                response(
+                    200,
+                    "application/json",
+                    crate::nearby::discover().await.to_string(),
+                )
+            }
             (&Method::GET, path) if path.starts_with("/api/space/") => {
                 if !one(h, "x-cueup", "status")
                     || (h.contains_key("origin") && !one(h, "origin", &self.origin))
@@ -155,12 +239,17 @@ fn error(code: u16) -> Reply {
     response(code, "text/plain", "")
 }
 
-pub async fn serve(listener: TcpListener, scans: Arc<Refresh>) -> Result<()> {
+pub async fn serve(
+    listener: TcpListener,
+    scans: Arc<Refresh>,
+    chat: Option<crate::chat::Gateway>,
+) -> Result<()> {
     let host = listener.local_addr()?.to_string();
     scans.start(None);
     let desk = Arc::new(Desk {
         origin: format!("http://{host}"),
         host,
+        chat,
         scans,
         decorate: journal::decorate,
     });
@@ -185,8 +274,8 @@ pub async fn serve(listener: TcpListener, scans: Arc<Refresh>) -> Result<()> {
         });
     }
 }
-pub async fn fetch(action: &str) -> Result<Snapshot> {
-    ensure!(matches!(action, "status" | "refresh"));
+pub async fn read_api(action: &str) -> Result<serde_json::Value> {
+    ensure!(matches!(action, "status" | "refresh" | "live"));
     timeout(Duration::from_secs(28), async {
         let stream = TcpStream::connect(ADDRESS).await?;
         let (mut sender, conn) =
@@ -201,7 +290,7 @@ pub async fn fetch(action: &str) -> Result<Snapshot> {
             .uri(format!("/api/{action}"))
             .header("Host", ADDRESS)
             .header("Origin", format!("http://{ADDRESS}"))
-            .header("X-CueUp", action)
+            .header("X-CueUp", if action == "live" { "status" } else { action })
             .body(Empty::<Bytes>::new())?;
         let res = sender.send_request(req).await?;
         ensure!(res.status() == StatusCode::OK);
@@ -210,12 +299,15 @@ pub async fn fetch(action: &str) -> Result<Snapshot> {
             .await
             .map_err(|_| anyhow::anyhow!("invalid response"))?
             .to_bytes();
-        let mut db: Snapshot = serde_json::from_slice(&bytes)?;
-        db.validate()?;
-        db.normalize();
-        Ok::<_, anyhow::Error>(db)
+        Ok::<_, anyhow::Error>(serde_json::from_slice(&bytes)?)
     })
     .await?
+}
+pub async fn fetch(action: &str) -> Result<Snapshot> {
+    let mut db: Snapshot = serde_json::from_value(read_api(action).await?)?;
+    db.validate()?;
+    db.normalize();
+    Ok(db)
 }
 
 #[cfg(test)]
@@ -252,11 +344,96 @@ mod tests {
             })
         });
         Arc::new(Desk {
+            chat: None,
             scans: Refresh::with_scan(sample, vec![vec![Part::Check]], scan).unwrap(),
             decorate: Ok,
             host: ADDRESS.into(),
             origin: format!("http://{ADDRESS}"),
         })
+    }
+    #[tokio::test]
+    async fn chat_is_opt_in_same_origin_bounded_and_text_only() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/v1/chat/completions",
+            listener.local_addr().unwrap()
+        );
+        let n = Arc::new(AtomicUsize::new(0));
+        let mut app = desk(n.clone());
+        Arc::get_mut(&mut app).unwrap().chat =
+            Some(crate::chat::Gateway::new(&url, "demo".into(), None).unwrap());
+        let post = |origin: &str, action: &str, body: &str| {
+            request("POST", "/api/chat")
+                .header("Origin", origin)
+                .header("X-CueUp", action)
+                .header("Content-Type", "application/json")
+                .header("Content-Length", body.len())
+                .body(Full::new(Bytes::copy_from_slice(body.as_bytes())))
+                .unwrap()
+        };
+        let good = r#"{"question":"hello","context":"summary","history":[{"question":"before","answer":"first reply"}]}"#;
+        for (req, code) in [
+            (post("https://site.invalid", "confirm-chat", good), 403),
+            (post(&app.origin, "status", good), 403),
+            (post(&app.origin, "confirm-chat", "{}"), 400),
+            (
+                post(
+                    &app.origin,
+                    "confirm-chat",
+                    &"x".repeat(crate::chat::LIMIT + 1),
+                ),
+                413,
+            ),
+        ] {
+            assert_eq!(app.clone().handle(req).await.status(), code);
+        }
+        let server = tokio::spawn(async move {
+            for malicious in [false, true] {
+                let (io, _) = listener.accept().await.unwrap();
+                let service = service_fn(move |req: Request<hyper::body::Incoming>| async move {
+                    assert_eq!(req.uri().path(), "/v1/chat/completions");
+                    let data: serde_json::Value = serde_json::from_slice(
+                        &req.into_body().collect().await.unwrap().to_bytes(),
+                    )
+                    .unwrap();
+                    assert_eq!(data["model"], "demo");
+                    assert_eq!(data["messages"][1]["content"], "before");
+                    assert_eq!(data["messages"][2]["content"], "first reply");
+                    assert!(
+                        data["messages"][3]["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains("hello")
+                    );
+                    assert!(data.get("tools").is_none());
+                    let mut msg = serde_json::json!({"content":"text reply"});
+                    if malicious {
+                        msg["tool_calls"] = serde_json::json!([{}]);
+                    }
+                    let body = serde_json::json!({"choices":[{"message":msg}]}).to_string();
+                    Ok::<_, Infallible>(
+                        Response::builder()
+                            .header("Connection", "close")
+                            .body(Full::new(Bytes::from(body)))
+                            .unwrap(),
+                    )
+                });
+                hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(io), service)
+                    .await
+                    .unwrap();
+            }
+        });
+        let send = || app.clone().handle(post(&app.origin, "confirm-chat", good));
+        let reply = send().await;
+        assert_eq!(reply.status(), 200);
+        assert_eq!(
+            reply.into_body().collect().await.unwrap().to_bytes(),
+            r#"{"answer":"text reply"}"#
+        );
+        assert_eq!(send().await.status(), 502);
+        server.await.unwrap();
+        assert_eq!(n.load(Ordering::Relaxed), 0);
     }
     fn request(method: &str, path: &str) -> hyper::http::request::Builder {
         Request::builder()
@@ -264,11 +441,11 @@ mod tests {
             .uri(path)
             .header("Host", ADDRESS)
     }
-    fn refresh() -> Request<()> {
+    fn refresh() -> Request<Empty<Bytes>> {
         request("POST", "/api/refresh")
             .header("X-CueUp", "refresh")
             .header("Origin", format!("http://{ADDRESS}"))
-            .body(())
+            .body(Empty::<Bytes>::new())
             .unwrap()
     }
     #[tokio::test]
@@ -277,6 +454,20 @@ mod tests {
         let d = desk(n.clone());
         for (request, status) in [
             (request("GET", "/api/status"), 403),
+            (request("POST", "/api/nearby"), 403),
+            (
+                request("POST", "/api/nearby")
+                    .header("X-CueUp", "discover")
+                    .header("Origin", "http://bad.invalid"),
+                403,
+            ),
+            (
+                request("POST", "/api/nearby")
+                    .header("X-CueUp", "discover")
+                    .header("Origin", format!("http://{ADDRESS}"))
+                    .header("Content-Length", "1"),
+                403,
+            ),
             (
                 request("GET", "/api/status")
                     .header("X-CueUp", "status")
@@ -304,7 +495,10 @@ mod tests {
                 403,
             ),
             (request("POST", "/api/send"), 404),
+            (request("POST", "/api/chat"), 404),
             (request("POST", "/api/run"), 404),
+            (request("POST", "/api/telegram"), 404),
+            (request("POST", "/api/follow"), 404),
             (request("POST", "/api/space/abcdef0123456789"), 404),
             (request("GET", "/api/space/abcdef0123456789"), 403),
             (
@@ -320,11 +514,16 @@ mod tests {
             (request("POST", "/api/refresh?device=test"), 404),
         ] {
             assert_eq!(
-                d.clone().handle(request.body(()).unwrap()).await.status(),
+                d.clone()
+                    .handle(request.body(Empty::<Bytes>::new()).unwrap())
+                    .await
+                    .status(),
                 status
             );
         }
-        let page = d.handle(request("GET", "/").body(()).unwrap()).await;
+        let page = d
+            .handle(request("GET", "/").body(Empty::<Bytes>::new()).unwrap())
+            .await;
         assert_eq!(page.headers()["cache-control"], "no-store");
         let bytes = page.into_body().collect().await.unwrap().to_bytes();
         let html = std::str::from_utf8(&bytes).unwrap();
@@ -375,7 +574,10 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                desk.clone().handle(req.body(()).unwrap()).await.status(),
+                desk.clone()
+                    .handle(req.body(Empty::<Bytes>::new()).unwrap())
+                    .await
+                    .status(),
                 status
             );
         }
@@ -383,7 +585,12 @@ mod tests {
         assert_eq!(n.load(Ordering::Relaxed), 0);
         let reply = desk
             .clone()
-            .handle(post().header(header, "example").body(()).unwrap())
+            .handle(
+                post()
+                    .header(header, "example")
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            )
             .await;
         assert_eq!(reply.status(), 202);
         let body = reply.into_body().collect().await.unwrap().to_bytes();

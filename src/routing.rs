@@ -18,13 +18,13 @@ fn current_jobs(d: &Device, clock: i64) -> impl Iterator<Item = &Job> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
-    id: String,
-    runtime: String,
-    compute: Compute,
-    running: usize,
-    waiting: usize,
-    due_soon: usize,
-    partial: bool,
+    pub id: String,
+    pub runtime: String,
+    pub compute: Compute,
+    pub running: usize,
+    pub waiting: usize,
+    pub due_soon: usize,
+    pub partial: bool,
 }
 
 pub fn candidates(db: &Snapshot, clock: i64) -> Vec<Candidate> {
@@ -99,6 +99,39 @@ pub fn candidates(db: &Snapshot, clock: i64) -> Vec<Candidate> {
         )
     });
     rows
+}
+
+/// Preserve the legacy shortlist for inspection. If the manager is configured
+/// for hardware checks, only fresh, policy-eligible devices may be suggested.
+pub async fn route(args: &[&str]) -> Result<Value> {
+    let rows = crate::config::load()?;
+    let mut live = crate::http::read_api("live").await?;
+    let mut db: Snapshot = serde_json::from_value(live["snapshot"].take())?;
+    db.validate()?;
+    db.normalize();
+    let mut result = preview(&db, &rows, args)?;
+    if rows
+        .iter()
+        .any(|r| r.agent() && r.dispatch == Some(true) && r.capabilities == Some(true))
+    {
+        let choices = &live["guide"]["choices"]["agent"];
+        let candidates = result["candidates"].as_array().unwrap();
+        let selected = choices
+            .as_array()
+            .and_then(|items| {
+                items.iter().find(|item| {
+                    item["decision"] == "suggest"
+                        && item["at"]
+                            .as_i64()
+                            .is_some_and(|t| (0..=60_000).contains(&now().saturating_sub(t)))
+                        && candidates.iter().any(|c| c["id"] == item["device"])
+                })
+            })
+            .map(|item| item["device"].clone());
+        result["suggested"] = json!(selected);
+        result["assessment"] = choices.clone();
+    }
+    Ok(result)
 }
 
 pub fn preview(db: &Snapshot, rows: &[Target], args: &[&str]) -> Result<Value> {

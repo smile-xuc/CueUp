@@ -142,7 +142,7 @@ fn home_assistant_is_private_and_has_no_worker_capabilities() {
     let mut db = sample();
     db.devices.push(service);
     db.validate().unwrap();
-    let page = report::page(&db, true, false);
+    let page = report::page(&db, true, false, false);
     assert!(page.contains("ha_web") && !page.contains("10.0.0.42"));
     db.devices.last_mut().unwrap().link = "unknown".into();
     assert!(db.validate().is_err());

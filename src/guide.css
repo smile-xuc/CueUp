@@ -1,0 +1,33 @@
+#suggestions{width:min(690px,calc(100% - 24px));max-height:90dvh}
+#suggestions .dialog-bar button{width:auto;padding:0 7px}
+#suggestions .dialog-body{min-height:min(335px,58dvh);overflow-wrap:anywhere}
+.guide-menu,.guide-controls,.guide-inline{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.guide-menu{padding:9px 17px;border-bottom:1px solid var(--line);gap:4px}
+#suggestions .guide-menu button{border:0;box-shadow:none;background:none;padding:7px 11px;color:var(--weak);font-weight:500;justify-content:center}
+#suggestions .guide-menu button[aria-pressed=true]{background:var(--mint);color:var(--green);font-weight:620}
+#suggestions .guide-controls{margin-bottom:13px}
+#suggestions .guide-controls>*{min-width:0}
+#suggestions select,#suggestions input:not([type=checkbox]){border-radius:8px;border:1px solid var(--line);background:#fff;color:var(--text);font:inherit;max-width:100%;padding:8px 10px}
+#suggestions select{min-width:160px}
+#suggestions input[type=text]{flex:1 1 125px}
+#suggestions input[type=file]{margin:10px 0;width:100%}
+#suggestions input[type=file]::file-selector-button{padding:6px 12px;background:var(--mint);color:var(--green);border-radius:5px;border:none;margin-right:10px}
+.guide-row,.guide-call,.guide-inline{font-size:14px}
+.guide-call,.guide-inline{background:var(--mint);border-radius:10px;padding:14px;margin:12px 0;color:var(--green)}
+.guide-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.guide-row>div{min-width:0}
+.guide-row .action{flex:none}
+.guide-row strong,.guide-call strong{font-weight:610;display:block}
+.guide-note{color:#52675f;line-height:1.55;font-size:13px;padding:0;margin:6px 0 0}
+.guide-inline{padding:10px 12px;gap:6px;font-size:13px}
+.guide-inline span{flex:auto}
+.guide-inline .action{padding:5px 8px;font-size:12px}
+.guide-help{padding-top:15px;font-size:13px;color:var(--green)}
+.guide-help summary{cursor:pointer}
+@media(max-width:540px){
+ .guide-menu{display:grid;grid-template-columns:repeat(3,1fr);padding:7px}
+ #suggestions .guide-menu button{padding:6px 2px;font-size:13px}
+ #suggestions .dialog-body{padding:12px 14px}
+ .guide-row{flex-wrap:wrap;gap:6px}
+ #suggestions select,#suggestions .guide-controls input[type=text]{width:100%;font-size:16px}
+}

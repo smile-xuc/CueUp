@@ -93,6 +93,37 @@
     }
   }
   const previous=s=>s.recent.find(x=>x!==s.active&&x!==s.anchor)
+  // Visited order and most-recently-used order have different semantics.
+  // Keep a slot for closed tabs so browser history offsets stay valid.
+  function navigation(){
+    let path=[],index=-1,serial=0
+    function visit(id){
+      if(!id||path[index]?.id===id)return ''
+      const replace=index<0||!path[index].id
+      if(replace){
+        index=Math.max(0,index)
+        path[index]={id,token:++serial}
+      }else{
+        path.splice(index+1,Infinity,{id,token:++serial})
+        if(path.length>100)path.shift()
+        index=path.length-1
+      }
+      return replace?'replaceState':'pushState'
+    }
+    function target(s,step,start=index+step){
+      if(!s||Math.abs(step)!==1)return null
+      for(let i=start;i>=0&&i<path.length;i+=step){
+        const {id}=path[i]
+        if(id&&id!==s.active&&id!==s.anchor&&s.tabs.includes(id))return {id,index:i}
+      }
+      return null
+    }
+    function forget(id){for(const entry of path)if(entry.id===id)entry.id=''}
+    return {visit,target,forget,token:()=>path[index]?.token,index:()=>index,
+      find:token=>path.findIndex(entry=>entry.token===token),
+      seek:i=>{if(path[i])index=i},
+      clear:()=>{path=[];index=-1}}
+  }
   function split(s,id){
     if(!id||id===s.active)return
     s.anchor=s.active
@@ -131,7 +162,7 @@
     if(pinned.length)result.unshift({id:'pins',title:'置顶',rows:pinned.sort((a,b)=>s.pins.indexOf(a.id)-s.pins.indexOf(b.id))})
     return result
   }
-  const api={key,collect,jobKey,runKey,restore,activate,close,previous,split,organize,notice,validName,groups,modes,jobResults}
+  const api={key,navigation,collect,jobKey,runKey,restore,activate,close,previous,split,organize,notice,validName,groups,modes,jobResults}
   if(typeof module!=='undefined')module.exports=api
   else root.CueTaskModel=api
 })(globalThis)

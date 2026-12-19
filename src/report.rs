@@ -17,6 +17,16 @@ static TEMPLATE: LazyLock<String> = LazyLock::new(|| {
         "\n",
         include_str!("tasks.js"),
         "\n",
+        include_str!("guide-model.js"),
+        "\n",
+        include_str!("guide.js"),
+        "\n",
+        include_str!("dialogue-model.js"),
+        "\n",
+        include_str!("dictation.js"),
+        "\n",
+        include_str!("dialogue.js"),
+        "\n",
         include_str!("workbench.js"),
         "\n",
         include_str!("app.js")
@@ -33,16 +43,20 @@ static TEMPLATE: LazyLock<String> = LazyLock::new(|| {
                 "\n",
                 include_str!("tasks.css"),
                 "\n",
-                include_str!("work-tools.css")
+                include_str!("work-tools.css"),
+                "\n",
+                include_str!("guide.css"),
+                "\n",
+                include_str!("dialogue.css")
             ),
         )
         .replace("__CODE__", code)
 });
-pub fn page(db: &Snapshot, live: bool, example: bool) -> String {
+pub fn page(db: &Snapshot, live: bool, example: bool, chat: bool) -> String {
     let installed = live
         && crate::config::directory()
             .is_ok_and(|dir| dir.ends_with("CueUp") && dir.join("cueup").is_file());
-    let seed = json!({"snapshot":db,"example":example,"live":live,"installed":installed})
+    let seed = json!({"snapshot":db,"example":example,"live":live,"installed":installed,"chat":live && chat})
         .to_string()
         .replace('<', "\\u003c");
     TEMPLATE
@@ -54,5 +68,5 @@ pub fn offline(bytes: Option<&[u8]>) -> Result<String> {
         serde_json::from_slice(bytes.unwrap_or(include_bytes!("../examples/demo.json")))?;
     db.validate()?;
     db.normalize();
-    Ok(page(&db, false, bytes.is_none()))
+    Ok(page(&db, false, bytes.is_none(), false))
 }

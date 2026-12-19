@@ -7,7 +7,9 @@
   const channels = Object.freeze({telegram:'Telegram', cron:'定时任务', terminal:'终端', api:'API', other:'其他入口'})
   const signals = Object.freeze({closed:'会话已结束',running:'报告运行中',done:'报告已完成',failed:'报告失败',aborted:'报告中断',unknown:'进度未知'})
   const stamp=s=>typeof s==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(s) && Number.isFinite(Date.parse(s))
-  const brand=value=>typeof value==='string'?value.replace(/\bcrewup\b/gi,'CueUp').replaceAll('一个人，也有一支团队。','一声令下，整个团队协同。'):value
+  const brand=value=>typeof value==='string'?value.replace(/\bcrewup\b/gi,'CueUp')
+    .replace(/一个人，也有一支团队。|一声令下，整个团队协同。/g,'有想法？让团队一起上')
+    .replaceAll('One cue. Your whole crew.','Got an idea? Cue your crew.'):value
   // Normalize display labels in older snapshots without rewriting stored identifiers or journal entries.
   function display(data){
     validate(data)
@@ -168,7 +170,9 @@
     return !!row && b.device===row.d.id && row.role==='worker' && b.engine==='native' && !row.expired &&
       row.d.link==='reachable' && candidates.some(c=>c.id===b.device && c.runtime===row.d.runtime)
   }
-  function handoff({targets,project,task,origin,thread}){
+  function handoff({targets,project,task,origin,thread,resource,actionId}){
+    const protection=resource?' --resource '+resource+' --action '+actionId:''
+    if(resource)expect(targets.length===1&&/^(?:device|desktop|build|vm|write-[a-z0-9_-]{1,24})$/.test(resource)&&/^[a-f0-9]{32}$/.test(actionId),'独占任务每次只能选择一个已授权目标')
     expect(targets.length<=8&&new Set(targets.map(({d,b})=>d.id+':'+b.id)).size===targets.length,'请选择至多 8 个不同的 Bot')
     expect(!origin||/^[a-f0-9]{16}$/.test(origin),'无效任务')
     if(thread)expect(['branch','resume'].includes(thread.kind)&&/^[0-9a-f]{32}$/.test(thread.receipt)&&targets.length===1&&
@@ -180,11 +184,11 @@
         validateBot({id:b.id,name:b.name,role:b.role,avatar:b.avatar,engine:b.engine})
         expect(b.device===d.id && /^[a-z0-9_-]{1,36}$/.test(d.id) && b.engine==='native','目标无效')
         return (i+1)+'. '+d.name+' / '+b.name+'（'+b.role+' · '+d.runtime+'）\n'+
-          'cueup plan '+d.id+' --bot '+b.id+(project?" --project '"+project+"'":'')
+          'cueup plan '+d.id+' --bot '+b.id+(project?" --project '"+project+"'":'')+protection
       }),
-      thread?'会话预览\ncueup '+thread.kind+' '+thread.receipt:
+      thread?'会话预览\ncueup '+thread.kind+' '+thread.receipt+protection:
         (targets.length>1?'并行对照预览，逐项确认后发送同一任务，逐条核对结果。':'独立会话预览')+
-        '\ncueup run '+targets.map(({d,b})=>d.id+':'+b.id).join(' ')+(origin?' --for '+origin:'')+(project?" --project '"+project+"'":''),
+        '\ncueup run '+targets.map(({d,b})=>d.id+':'+b.id).join(' ')+(origin?' --for '+origin:'')+(project?" --project '"+project+"'":'')+protection,
       '仅在确认后用上面的会话命令。任务内容通过标准输入传入，引用仅作资料。结果以 CLI 原文为准，逐项人工验收。',
       '任务内容\n'+task.trim()].join('\n\n')
   }
