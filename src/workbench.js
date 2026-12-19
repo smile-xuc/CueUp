@@ -748,7 +748,7 @@
   }
 
   const guidance=window.CueGuide({...env,glyph,button,toast})
-  function compose(preferred,initialText='',scope='',origin='',thread=null){
+  function compose(preferred,initialText='',scope='',origin='',thread=null,track=null){
     const form=popup(editor,thread?(thread.kind==='branch'?'发起旁支':'接续原会话'):'新建任务','bolt',dismiss)
     const preview=!live && getData().example
     const options=all.flatMap(r=>r.bots.filter(b=>canAssign(r,b)||preview&&r.role==='worker'&&b.engine==='native'&&online(r)).map(b=>({d:r.d,b})))
@@ -811,14 +811,16 @@
       let content
       if(res.value&&(!getData().guide?.resources?.[targets[0]?.d.id]?.includes(res.value)||targets.length!==1)){error.textContent='授权已变化，请核对工作机和资源。';return}
       if(res.value&&!actionId)actionId=crypto.randomUUID().replaceAll('-','')
-      try{content=D.handoff({targets,origin,thread,project:project.value.trim(),task:task.value,resource:res.value,actionId})}
+      const cue=live&&track?crypto.randomUUID().replaceAll('-',''):undefined
+      try{content=D.handoff({targets,origin,thread,project:project.value.trim(),task:task.value,resource:res.value,actionId,cue})}
       catch(e){error.textContent=e.message;return}
       if(live&&window.CueGuideModel.classify(task.value)==='models'){error.textContent='仅局域网任务请使用专用模型预览。常规助手可能调用云端。';return}
+      if(cue)track(cue,targets)
       help?.record(targets)
       const result=node('textarea')
       result.value=preview?'离线样例，不能执行。\n'+content:content
       result.readOnly=true;result.setAttribute('aria-label','任务单预览')
-      const note=node('p','help',preview?'此预览不连接任何设备。':'复制到当前 Codex 对话，核对目标和范围后再确认派单。')
+      const note=node('p','help',preview?'此预览不连接任何设备。':'复制到 Codex 并逐项确认。后台接手后可继续对话，进度看工作收件箱。')
       output.replaceChildren(note,result)
       if(!preview)output.append(button('复制给 Codex','copy',async()=>{
         try{await navigator.clipboard.writeText(content);toast('已复制任务单，尚未派发');dismiss()}

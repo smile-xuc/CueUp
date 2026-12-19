@@ -47,6 +47,43 @@
   function issues(ctx,id){
     return ctx.items.filter(t=>(!id||t.d.id===id)&&t.status==='attention'&&!t.ambiguous)
   }
+  // A preview, a local socket and an upstream conversation are not execution evidence.
+  function receipts(ctx,scope){
+    return ctx.items.filter(t=>{
+      const r=t.run
+      if(r?.source!=='desk'||!r.context||t.ambiguous)return false
+      if(scope.task)return t.id===scope.task||r.context.origin===scope.task
+      return (!scope.id||scope.id===t.d.id)&&(!scope.bot||scope.bot===r.bot)
+    }).sort((a,b)=>Date.parse(b.run.recordedAt)-Date.parse(a.run.recordedAt))
+  }
+  function receiptText(t){
+    const r=t.run
+    const state={waiting:'等待回复，执行状态未确认',review:'已回复，待验收',attention:'结果未明，先核对原机',stale:'读数过期，请刷新'}[t.status]||t.label
+    return [t.d.name,r.project,'批次 '+r.context.batch.slice(0,6),state,at(r.recordedAt)].filter(Boolean).join(' · ')
+  }
+  function routeReceipt(routes,t){
+    const r=t.run,c=r?.context,watch=routes.get(c?.cue)
+    if(!watch||t.ambiguous||r.source!=='desk'||!watch.targets.has(r.device+':'+r.bot))return
+    if(watch.batch&&watch.batch!==c.batch)return
+    watch.batch=c.batch
+    const before=watch.seen.get(r.id)
+    if(before===r.state||before==='review'||before&&r.state==='waiting')return
+    watch.seen.set(r.id,r.state)
+    return watch.owner
+  }
+  function inspection(text){
+    return /查一下|查查|去查|检查|核查|核实|确认一下|测一下|刷新|重查|看看/.test(text)&&
+      /是否在线|在线|连[通接]|能连|可达|开机|健康|掉线|离线|在不在|通不通|设备状态|服务状态|运行状态|状态如何|的状态|正常吗/.test(text)&&
+      !/不[要用必需]|别查|别动|无需|不用|取消|先别|只看|快照|修复|重启|升级|安装|部署|执行|任务|计划|进度|项目|版本|失败原因|为什么|如何|怎么/.test(text)
+  }
+  function checked(d,result,explain){
+    if(result?.id!==d.id||!Number.isFinite(Date.parse(result.checkedAt))||
+      !Object.hasOwn(D.check,result.check)||!['unknown','reachable','local'].includes(result.link))throw Error()
+    const when=at(result.checkedAt)
+    if(result.link==='unknown'||result.error)return [d.name+' · '+when+' 未确认连接。',explain(result.error)||'请核对设备和网络状态。'].join('\n')
+    const state=result.link==='local'?'本机':'连接正常'
+    return d.name+' · '+when+' '+state+'。'+d.runtime+' '+D.check[result.check]+'。'
+  }
   function describe(t){
     const lead=t.d.name+' · '+t.title+' · '+t.label
     if(t.ambiguous)return lead+'。同名计划无法唯一定位，请核对来源。'
@@ -117,7 +154,21 @@
     const reply=(text,items=[])=>({text,refs:items.slice(0,8).map(t=>t.id)})
     if(/^(是|否|好|好的|可以|确认|确定|取消|yes|no)[。！!]?$/i.test(text))return reply('文字或听写不能批准操作。需要确认时，请核对范围并点按对应的「是」或「否」。')
     if(/^(问模型|请模型|ai)[：:\s]/i.test(text))return {model:true}
+    if(/后台(任务|工作|进度|有|在|还|怎么样)|派单进度|任务回执|刚才.{0,8}(派|交给|任务|进度)|后台[？?]?$/.test(text)&&!/帮我.{0,10}(跑|做|执行|安排|写|修复)/.test(text)){
+      const work=receipts(ctx,scope)
+      const active=ctx.live?rows.filter(r=>ctx.inspecting?.includes(r.d.id)):[]
+      const lines=active.map(r=>r.d.name+' · 正在检查连接，结果会回到发起对话。')
+      if(work.length)lines.push((ctx.live?'最近的派单回执':'离线报告中的派单回执')+'（'+work.length+' 条）',...work.slice(0,8).map(receiptText))
+      return reply(lines.join('\n')||'当前范围没有会话派单回执。仅凭任务单预览无法确认是否已派发。',work)
+    }
     if(/桌面画面|远程桌面|看.{0,6}屏幕|接管键鼠/.test(text))return reply('当前没有看屏或接管权限。可以查询该设备的任务与运行状态。')
+    if(inspection(text)){
+      if(!row)return reply('要查哪台设备？请点选一台或说出设备名称。')
+      if(!ctx.live)return reply('离线报告不能重新检查设备。以下是快照记录。\n'+line(ctx,row))
+      return {inspect:row.d}
+    }
+    if(row&&/让|派给|请|帮我|交给/.test(text)&&/去查|查一下|调研|调查|搜集|搜一下/.test(text)&&
+      !/不用|不要|别查|无需|失败原因|快照|版本|在线|状态|工作进度|计划|回执|做什么|在执行|在跑|有空/.test(text))return plan(ctx,scope,text)
     const readOnly=/只(看|读|查|问|解释)|不要(修|操作|执行|改)|别(修|操作|执行)|怎么|如何|能否|能不能|是否|为什么|哪一?路|失败原因|在忙|在跑|在执行|有空|能接|查询|查一下|查查|看看|版本|完成了/.test(text)
     if(!readOnly&&/帮我|请|让|准备|安排|派给|派单|重试|重跑|修复|优化|运行一次|生成任务单|执行一下|写一|做一|改一|做个/.test(text)&&
       /修|优化|重试|重跑|派给|派单|任务单|写|整理|生成|运行一次|执行|开发|安排|部署|构建|改一|做一|做个|排查|测试(?!机|工程师)|翻译/.test(text)){
@@ -153,7 +204,7 @@
       return reply(snapshot(ctx,scope),refs)
     return {model:true}
   }
-  const api={key,focusTask,resolve,scopeInfo,issues,snapshot,describe,answer,plan}
+  const api={key,focusTask,resolve,scopeInfo,issues,receipts,receiptText,routeReceipt,checked,snapshot,describe,answer,plan}
   if(typeof module!=='undefined')module.exports=api
   else root.CueDialogueModel=api
 })(globalThis)

@@ -23,12 +23,15 @@
 #cueSend:disabled{opacity:.35}
 #cueSend:hover:not(:disabled){background:#104636}
 #cueMic:hover,#cueBack:hover{background:#dceee5}
-#cueMic[aria-pressed=true],#cueSend[data-stop=true]{color:#a0331c;background:#ffebe6}
+#cueMic[aria-pressed=true]{color:#a0331c;background:#ffebe6}
 #cueMic .glyph,#cueSend .glyph{width:20px;height:20px}
 #cueVoice{font-size:13px;color:#435c54;flex-wrap:wrap}
 #cueVoice:not(:empty){padding:7px 0 2px}
 .cue-pulse{height:8px;width:8px;border-radius:50%;background:#b64825}
 #cueViews{margin-left:auto;flex:none}
+#cueReturn{margin-left:auto;flex:none;color:var(--green);font-weight:600;padding:4px 8px;background:var(--mint);border-radius:8px}
+.cue-line:has(#cueReturn:not([hidden])) #cueScope{max-width:48%}
+.cue-line:has(#cueReturn:not([hidden])) #cueHint{display:none}
 #cueViews button{height:30px;gap:6px}
 #cueViews button[aria-pressed=true]{color:var(--green)}
 #cueViews button:hover{background:#f9fbf9}
@@ -55,7 +58,8 @@
 .cue-author .mark{transform:scale(.7);margin:-5px;flex:none}
 .cue-ref{color:var(--green);font-size:13px;text-align:left;padding:7px 0;margin-top:4px}
 .cue-ref:hover{text-decoration:underline;text-underline-offset:4px}
-.cue-wait{font-size:14px;color:var(--weak)}
+#cueBackground{color:var(--green);font-size:13px;line-height:1.6;align-self:center;width:min(100%,920px);padding:8px max(var(--inset),18px);background:var(--mint);overflow-wrap:anywhere}
+@media(max-height:480px){#cueBackground{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
 .cue-approval{background:white;border:1px solid #d3dfd8;border-radius:15px;padding:15px 18px;display:grid;gap:10px}
 .cue-approval strong{font-size:14px;line-height:1.65;font-weight:560}
 .cue-approval summary{font-size:13px;cursor:pointer;color:var(--green)}

@@ -74,6 +74,60 @@ test('handoffs quote the source, preserve explicit restrictions and recheck the 
   ctx.items=[]
   assert.equal(Q.plan(ctx,scope,input).plan,undefined)
 })
+test('one named device is enough for an explicit live check, a preview never starts a check',()=>{
+  const ctx=fixture(),d=ctx.rows.find(r=>r.d.id==='win').d
+  for(const text of ['帮我查一下测试机是否在线','核实测试机的连接','检查测试机运行状态']){
+    const {scope}=Q.resolve(ctx,{},text)
+    assert.deepEqual(Q.answer(ctx,scope,text),{inspect:d})
+    assert.equal(Q.answer({...ctx,live:false},scope,text).inspect,undefined)
+  }
+  assert.equal(Q.answer(ctx,{},'查一下是否在线').inspect,undefined)
+  const pending={...ctx,inspecting:['win']}
+  assert.match(Q.answer(pending,{},'后台任务进度').text,/测试机 · 正在检查连接/)
+  assert.doesNotMatch(Q.answer(pending,{id:'mini'},'后台任务进度').text,/测试机/)
+  for(const text of ['不要刷新连接','只看快照，看看在线状态','查一下任务执行情况','怎么检查状态','查一下并升级服务']){
+    assert.equal(Q.answer(ctx,{id:'win'},text).inspect,undefined)
+  }
+  assert.equal(Q.answer(ctx,{id:'win'},'帮我去查一下项目的兼容性').plan?.preferred.device,'win')
+  const result={id:'win',check:'listener',link:'reachable',checkedAt:ctx.snapshot.capturedAt}
+  assert.match(Q.checked(d,result,()=>''),/连接正常.*端口监听/)
+  assert.match(Q.checked(d,{...result,error:'timeout'},()=>'本轮超时'),/未确认连接。\n本轮超时/)
+  assert.throws(()=>Q.checked(d,{...result,id:'other'}))
+})
+test('a receipt returns to its sending room just once per phase, never an unrelated room',()=>{
+  const cue='a'.repeat(32),batch='b'.repeat(32),owner={}
+  const routes=new Map([[cue,{owner,targets:new Set(['win:main']),seen:new Map()}]])
+  const run={source:'desk',device:'win',bot:'main',id:'one',context:{batch,cue},state:'waiting'}
+  for(const wrong of [{bot:'other'},{source:'telegram'},{device:'mini'},{context:{batch}}]){
+    assert.equal(Q.routeReceipt(routes,{run:{...run,...wrong}}),undefined)
+  }
+  assert.equal(Q.routeReceipt(routes,{run}),owner)
+  assert.equal(Q.routeReceipt(routes,{run}),undefined)
+  assert.equal(Q.routeReceipt(routes,{run:{...run,id:'two',context:{cue,batch:'c'.repeat(32)}}}),undefined)
+  assert.equal(Q.routeReceipt(routes,{run:{...run,state:'review'}}),owner)
+  assert.equal(Q.routeReceipt(routes,{run}),undefined)
+})
+test('background receipts stay local and only relate to the matching scope or original task',()=>{
+  const ctx=fixture(),source=task(ctx)
+  assert.equal(Q.receipts(ctx,{}).length,0)
+  assert.match(Q.answer(ctx,{},'后台任务进度').text,/没有会话派单回执/)
+  const d=ctx.rows.find(r=>r.d.id==='mini').d
+  const run={source:'desk',bot:'main',context:{batch:'a'.repeat(32),origin:source.id},recordedAt:ctx.snapshot.capturedAt}
+  const receipt={d,id:'synthetic',run,status:'waiting',label:'等回复'}
+  ctx.items.push(receipt,{...receipt,id:'unrelated',run:{...run,source:'telegram'}})
+  assert.deepEqual(Q.receipts(ctx,{id:'mini',bot:'main'}),[receipt])
+  assert.deepEqual(Q.receipts(ctx,{id:'mini',bot:'editor'}),[])
+  assert.deepEqual(Q.receipts(ctx,{id:'win'}),[])
+  const status=()=>Q.answer(ctx,Q.focusTask(source),'刚才派的任务怎么样了')
+  assert.deepEqual(status().refs,['synthetic'])
+  assert.match(status().text,/等待回复，执行状态未确认/)
+  receipt.status='review'
+  assert.match(status().text,/待验收/)
+  receipt.status='attention'
+  assert.match(status().text,/结果未明/)
+  assert.equal(status().model,undefined)
+  assert.equal(status().plan,undefined)
+})
 test('only an unanswered question or an explicit request suggests the optional model',()=>{
   const ctx=fixture()
   for(const q of ['是','确认','否','好的','看一下屏幕','远程桌面','有哪些异常']){

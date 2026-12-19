@@ -89,6 +89,7 @@ test('protected handoff carries one stable action in both preview commands',()=>
   const order={task:'sample',targets:[{d:r.d,b:Desk.botsFor(r,0)[0]}],resource:'write-sample',actionId:'b'.repeat(32)}
   const text=Desk.handoff(order)
   assert.equal(text.split('--resource write-sample --action '+order.actionId).length,3)
+  assert.ok(text.includes('--resource write-sample --action '+order.actionId+' --detach\n'))
   assert.doesNotMatch(text,/--confirm/)
   for(const bad of [{resource:'desktop --confirm'},{actionId:'a'},{targets:[...order.targets,...order.targets]}])assert.throws(()=>Desk.handoff({...order,...bad}))
 })

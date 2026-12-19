@@ -76,6 +76,55 @@ impl Desk {
             ),
             (&Method::GET, "/healthz") => response(200, "text/plain", "CueUp"),
             (&Method::GET, "/favicon.ico") => error(204),
+            // One read-only probe, shared with refresh. No prompt, remote
+            // command, model call or fallback to other devices is accepted.
+            (&Method::POST, "/api/inspect") => {
+                if !one(h, "origin", &self.origin)
+                    || !one(h, "x-cueup", "inspect")
+                    || h.contains_key("transfer-encoding")
+                    || (h.contains_key("content-length") && !one(h, "content-length", "0"))
+                {
+                    return error(403);
+                }
+                let Some(id) = h.get("x-cueup-device").and_then(|v| v.to_str().ok()) else {
+                    return error(400);
+                };
+                if !model::id(id) || !one(h, "x-cueup-device", id) || h.contains_key("x-cueup-part")
+                {
+                    return error(400);
+                }
+                let Some(waits) = self
+                    .scans
+                    .start_parts(Some(id), Some(crate::collect::Part::Check))
+                else {
+                    return error(404);
+                };
+                if !matches!(
+                    timeout(Duration::from_secs(30), Refresh::wait(waits)).await,
+                    Ok(Ok(()))
+                ) {
+                    return error(503);
+                }
+                let live = self.scans.read();
+                let Some((d, info)) = live
+                    .snapshot
+                    .devices
+                    .iter()
+                    .zip(&live.checks)
+                    .find(|(d, c)| d.id == id && c.id == id && c.checked_at.is_some())
+                else {
+                    return error(503);
+                };
+                response(
+                    200,
+                    "application/json",
+                    serde_json::json!({
+                        "id": id, "checkedAt":info.checked_at, "link":d.link,
+                        "check":d.check,"error":info.error,"checkMs":info.check_ms
+                    })
+                    .to_string(),
+                )
+            }
             (&Method::POST, "/api/chat") => {
                 let Some(gateway) = &self.chat else {
                     return error(404);
@@ -529,6 +578,67 @@ mod tests {
         let html = std::str::from_utf8(&bytes).unwrap();
         assert!(html.contains("\"live\":true") && !html.contains("新版本验收"));
         assert_eq!(n.load(Ordering::Relaxed), 0);
+    }
+    #[tokio::test]
+    async fn inspect_is_single_target_and_rejects_unverified_results() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let desk = desk(n.clone());
+        let post = || {
+            request("POST", "/api/inspect")
+                .header("X-CueUp", "inspect")
+                .header("Origin", &desk.origin)
+        };
+        let header = "X-CueUp-Device";
+        for (req, status) in [
+            (post(), 400),
+            (post().header(header, "missing"), 404),
+            (
+                post().header(header, "example").header(header, "example"),
+                400,
+            ),
+            (
+                post()
+                    .header(header, "example")
+                    .header("Content-Length", "42"),
+                403,
+            ),
+            (
+                request("POST", "/api/inspect").header(header, "example"),
+                403,
+            ),
+            (
+                post()
+                    .header(header, "example")
+                    .header("X-CueUp-Part", "projects"),
+                400,
+            ),
+        ] {
+            assert_eq!(
+                desk.clone()
+                    .handle(req.body(Empty::<Bytes>::new()).unwrap())
+                    .await
+                    .status(),
+                status
+            );
+        }
+        assert_eq!(n.load(Ordering::Relaxed), 0);
+        let ask = || {
+            desk.clone().handle(
+                post()
+                    .header(header, "example")
+                    .body(Empty::<Bytes>::new())
+                    .unwrap(),
+            )
+        };
+        let reply = ask().await;
+        assert_eq!(reply.status(), 200);
+        let body = reply.into_body().collect().await.unwrap().to_bytes();
+        let result: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["check"], "cli");
+        assert_eq!(result["id"], "example");
+        assert_eq!(result.as_object().unwrap().len(), 6);
+        assert_eq!(ask().await.status(), 503);
+        assert_eq!(n.load(Ordering::Relaxed), 2);
     }
     #[tokio::test]
     async fn scoped_refresh_rejects_bad_targets_without_falling_back_to_all() {

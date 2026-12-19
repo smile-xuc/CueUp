@@ -40,6 +40,8 @@ pub struct Context {
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    cue: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     comparison: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detached: Option<bool>,
@@ -55,6 +57,7 @@ fn uuid() -> String {
 impl Context {
     pub fn validate(&self) -> Result<()> {
         ensure!(identifier(&self.batch) && self.origin.as_deref().is_none_or(spaces::key));
+        ensure!(self.cue.as_deref().is_none_or(identifier));
         ensure!(self.comparison.as_deref().is_none_or(|s|self.kind=="run"&&matches!(s,"same"|"different"|"partial")));
         match (self.kind.as_str(), self.parent.as_deref()) {
             ("run", None) => Ok(()),
@@ -147,8 +150,16 @@ fn prepare<'a>(
     dir: Option<&Path>,
 ) -> Result<Vec<Turn<'a>>> {
     ensure!(identifier(batch));
+    // This reference only routes receipt updates. It grants no permissions.
+    let (args, cue) = match args {
+        [rest @ .., "--cue", key] if !rest.is_empty() && identifier(key) => {
+            (rest, Some((*key).to_string()))
+        }
+        _ => (args, None),
+    };
     let mut context = Context {
         kind: args[0].into(),
+        cue,
         batch: batch.into(),
         parent: None,
         origin: None,
@@ -320,7 +331,21 @@ async fn detach(args: &[&str], data: &[u8], batch: &str) -> Result<Value> {
     )
     .await??;
     ensure!(ack == [b'+']);
-    Ok(json!({"batch":batch,"follow":format!("cueup follow {batch}")}))
+    Ok(json!({"batch":batch,"state":"received","follow":format!("cueup follow {batch}")}))
+}
+
+// A detached worker acknowledges receipt before it probes capacity. Keep its
+// batch addressable even if it cannot reserve resources. No turn has run yet.
+fn blocked(batch: &str, turns: &[Turn<'_>]) -> Value {
+    let results = turns
+        .iter()
+        .map(|turn| {
+            let mut item = turn.label();
+            item["state"] = json!("not_dispatched");
+            item
+        })
+        .collect::<Vec<_>>();
+    json!({"batch":batch, "reason":"admission_failed","results":results})
 }
 pub async fn execute(args: &[&str]) -> Result<Value> {
     let confirmed = args.last() == Some(&"--confirm");
@@ -361,16 +386,21 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
     } else {
         None
     };
-    let leases = crate::guard::acquire(&reservations).await?;
-    let requests = turns
-        .iter()
-        .zip(&leases)
-        .zip(&reservations)
-        .map(|((turn, lease), r)| {
-            lease.run(r.resource.starts_with("write-"), turn.perform(&dir, &data))
-        })
-        .collect();
-    let result = compare(&batch, &turns, requests).await;
+    let result = match crate::guard::acquire(&reservations).await {
+        Ok(leases) => {
+            let requests = turns
+                .iter()
+                .zip(&leases)
+                .zip(&reservations)
+                .map(|((turn, lease), r)| {
+                    lease.run(r.resource.starts_with("write-"), turn.perform(&dir, &data))
+                })
+                .collect();
+            compare(&batch, &turns, requests).await
+        }
+        Err(_) if worker => blocked(&batch, &turns),
+        Err(err) => return Err(err),
+    };
     if let Some(summary) = result["comparison"].as_str() {
         // This optional receipt hint never stores or hashes a reply.
         let _ = save(&dir.join(format!("{batch}.{summary}")), b"");
@@ -396,6 +426,32 @@ mod tests {
         ]"#,
         )
         .unwrap()
+    }
+    #[test]
+    fn blocked_batch_does_not_invent_replies_or_receipts() {
+        let rows = rows();
+        let batch = uuid();
+        let turns = prepare(&rows, &["run", "lab:main", "pc:main"], &batch, None).unwrap();
+        let result = blocked(&batch, &turns);
+        assert_eq!(result["batch"], batch);
+        assert_eq!(result["reason"], "admission_failed");
+        let items = result["results"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        for item in items {
+            assert_eq!(item["state"], "not_dispatched");
+            assert!(item.get("reply").is_none() && item.get("receipt").is_none());
+        }
+    }
+    #[test]
+    fn dialogue_reference_is_validated_and_not_sent_to_worker() {
+        let rows = rows();
+        let batch = uuid();
+        let cue = uuid();
+        let t = prepare(&rows, &["run", "lab:main", "--cue", &cue], &batch, None).unwrap();
+        assert_eq!(t[0].ticket.context.cue.as_deref(), Some(cue.as_str()));
+        assert!(!t[0].command().contains(&cue));
+        assert!(prepare(&rows, &["run", "lab:main", "--cue", "bad"], &batch, None).is_err());
+        assert!(prepare(&rows, &["run", "off:main", "--cue", &cue], &batch, None).is_err());
     }
     #[test]
     fn validate_all_before_fanout() {

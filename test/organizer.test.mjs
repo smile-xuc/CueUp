@@ -74,11 +74,18 @@ test('multitarget and thread handoffs are preview-only and never substitute a bo
   const targets=D.botsFor(row,0).map(b=>({d:row.d,b}))
   const origin=rows(db)[0].id,task='排查样例'
   const preview=D.handoff({targets,origin,task})
-  assert.match(preview,/cueup run mini:main mini:editor --for [0-9a-f]{16}/)
+  assert.match(preview,/cueup run mini:main mini:editor --for [0-9a-f]{16} --detach\n/)
   assert.doesNotMatch(preview,/--confirm/)
   const thread={kind:'resume',device:'mini',bot:'main',receipt:id()}
   const only={targets:[targets[0]],task,thread}
-  assert.ok(D.handoff(only).includes('cueup resume '+thread.receipt))
+  const cue=id()
+  assert.ok(D.handoff({...only,cue}).includes('--cue '+cue+' --detach'))
+  assert.throws(()=>D.handoff({...only,cue:'not a reference'}))
+  for(const kind of ['resume','branch']){
+    const text=D.handoff({...only,thread:{...thread,kind}})
+    assert.ok(text.includes('cueup '+kind+' '+thread.receipt+' --detach\n'))
+    assert.doesNotMatch(text,/--confirm/)
+  }
   assert.throws(()=>D.handoff({...only,targets}))
   assert.throws(()=>D.handoff({...only,targets:[targets[1]]}))
   assert.throws(()=>D.handoff({...only,origin:'a; echo'}))

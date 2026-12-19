@@ -1135,6 +1135,7 @@
   }
   const bench=window.CueWorkbench({
     childWindow, chat:live&&data.chat===true, problem:id=>causes[diagnostics.get(id)?.error],
+    resync:()=>requestLive(),checkError:code=>Object.hasOwn(causes,code)?causes[code]:'',
     installed:live&&data.installed===true, restoreOffline:db=>{
       if(live)throw Error('live')
       const validated=display(db)

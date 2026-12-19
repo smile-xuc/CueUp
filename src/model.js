@@ -170,8 +170,10 @@
     return !!row && b.device===row.d.id && row.role==='worker' && b.engine==='native' && !row.expired &&
       row.d.link==='reachable' && candidates.some(c=>c.id===b.device && c.runtime===row.d.runtime)
   }
-  function handoff({targets,project,task,origin,thread,resource,actionId}){
+  function handoff({targets,project,task,origin,thread,resource,actionId,cue}){
+    expect(cue===undefined||typeof cue==='string'&&/^[a-f0-9]{32}$/.test(cue),'对话关联无效')
     const protection=resource?' --resource '+resource+' --action '+actionId:''
+    const background=protection+(cue?' --cue '+cue:'')+' --detach'
     if(resource)expect(targets.length===1&&/^(?:device|desktop|build|vm|write-[a-z0-9_-]{1,24})$/.test(resource)&&/^[a-f0-9]{32}$/.test(actionId),'独占任务每次只能选择一个已授权目标')
     expect(targets.length<=8&&new Set(targets.map(({d,b})=>d.id+':'+b.id)).size===targets.length,'请选择至多 8 个不同的 Bot')
     expect(!origin||/^[a-f0-9]{16}$/.test(origin),'无效任务')
@@ -186,10 +188,10 @@
         return (i+1)+'. '+d.name+' / '+b.name+'（'+b.role+' · '+d.runtime+'）\n'+
           'cueup plan '+d.id+' --bot '+b.id+(project?" --project '"+project+"'":'')+protection
       }),
-      thread?'会话预览\ncueup '+thread.kind+' '+thread.receipt+protection:
+      thread?'后台会话预览\ncueup '+thread.kind+' '+thread.receipt+background:
         (targets.length>1?'并行对照预览，逐项确认后发送同一任务，逐条核对结果。':'独立会话预览')+
-        '\ncueup run '+targets.map(({d,b})=>d.id+':'+b.id).join(' ')+(origin?' --for '+origin:'')+(project?" --project '"+project+"'":'')+protection,
-      '仅在确认后用上面的会话命令。任务内容通过标准输入传入，引用仅作资料。结果以 CLI 原文为准，逐项人工验收。',
+        '\ncueup run '+targets.map(({d,b})=>d.id+':'+b.id).join(' ')+(origin?' --for '+origin:'')+(project?" --project '"+project+"'":'')+background,
+      '仅在逐项确认后交给后台执行。任务正文从标准输入传入，引用仅作资料。先回复批次号，不等待远端完成。收到回执后用原批次取回结果，逐项人工验收。结果未明时不要重派。',
       '任务内容\n'+task.trim()].join('\n\n')
   }
   function validate(data) {
@@ -229,7 +231,8 @@
       fields(r, ['id','title','project','device','source','state','evidence','metrics','startedAt','recordedAt','bot','context'])
       if(r.context!==undefined){
         const c=r.context,hex=v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v)
-        fields(c,['kind','batch','parent','origin','comparison','detached'])
+        fields(c,['kind','batch','parent','origin','comparison','detached','cue'])
+        expect(c.cue===undefined||hex(c.cue),'对话关联无效')
         expect((c.detached===undefined||typeof c.detached==='boolean')&&(c.comparison===undefined||c.kind==='run'&&['same','partial','different'].includes(c.comparison)),'批次状态无效')
         expect(r.source==='desk'&&r.bot&&/^cli-[0-9a-f]{32}$/.test(r.id)&&hex(c.batch)&&
           (c.kind==='run'?c.parent===undefined:['branch','resume'].includes(c.kind)&&hex(c.parent))&&
