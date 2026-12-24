@@ -297,7 +297,6 @@
   }
   content=node('div','dialog-body')
   modal.append(head,menu,content)
-  $('showGuide').prepend(glyph('tree'))
   $('showGuide').onclick=()=>{document.body.classList.remove('side-open');open()}
   modal.addEventListener('close',()=>{nearby=null})
   window.addEventListener('storage',e=>{if(live&&e.key===storage){state=read();sync()}})

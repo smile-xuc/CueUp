@@ -10,11 +10,14 @@
   const rooms=new Map()
   const checks=new Map(),routes=new Map(),unread=new Set()
   const returnButton=$('cueReturn')
+  const rail=$('cueRail'),related=$('cueContext'),toggle=$('cueToggle')
+  const split=matchMedia('(min-width:800px)')
+  let visit=0,collapsed=false,peek=false
   let scope={},approval=null,inflight=null,composing=false,lastView='',lastFocus='',origin=null
   const selected=()=>M.scopeInfo(context(),scope)
   function room(){
     const key=M.key(scope)
-    if(!rooms.has(key))rooms.set(key,{scope,draft:'',messages:[],pairs:[]})
+    if(!rooms.has(key))rooms.set(key,{scope,draft:'',messages:[],pairs:[],expanded:new Set()})
     return rooms.get(key)
   }
   function resize(){
@@ -49,6 +52,131 @@
     const row=node('div','cue-votes')
     row.append(button('是','',confirm,'cue-yes'),button('否','',decline))
     el.append(row)
+  }
+  // Keep focus and scroll position during a refresh. Resolve the current
+  // record by ID on click, even if an older row has the same visible label.
+  function replaceList(el,content){
+    const current=el.firstChild
+    if(current?.isEqualNode(content))return
+    const focused=el.contains(document.activeElement)&&document.activeElement.dataset.ref
+    const y=el.scrollTop
+    el.replaceChildren(content)
+    el.scrollTop=y
+    if(focused)Array.from(el.querySelectorAll('button')).find(b=>b.dataset.ref===focused)?.focus({preventScroll:true})
+  }
+  function resume(target){
+    const {task,missing}=M.scopeInfo(context(),target)
+    if(missing)return
+    peek=false
+    if(task&&!rooms.get(M.key(target))?.messages.length)return inspect(task)
+    select(target)
+    open()
+  }
+  function railList(ctx){
+    const list=node('div')
+    const {pinned,recent,devices,shown}=M.shortcuts(ctx,rooms.values(),unread)
+    function link(target,title,sub,icon,led){
+      const id=M.key(target),owner=rooms.get(id)
+      const hint=[unread.has(owner)?'新回报':owner?.draft?'草稿':'',sub].filter(Boolean).join(' · ')
+      const b=button('','',()=>resume(target),'cue-shortcut')
+      b.dataset.ref=id
+      if(!panel.hidden&&id===M.key(scope))b.setAttribute('aria-current','true')
+      b.append(typeof icon==='string'?glyph(icon):icon,env.label(title,hint))
+      if(unread.has(owner))b.append(node('i','waiting-dot'))
+      else if(led)b.append(node('i','led '+led))
+      list.append(b)
+    }
+    if(!panel.hidden)link({},'整个团队',ctx.rows.length+' 台设备','tree')
+    function group(title,targets,icon){
+      if(!targets.length)return
+      list.append(node('h3','',title))
+      for(const target of targets){
+        const {task,row,bot}=M.scopeInfo(ctx,target)
+        if(!task&&!bot){if(panel.hidden)link(target,row.d.name,row.d.runtime,icon);else device(row);continue}
+        link(target,task?.title||bot.name,task?row.d.name+' · '+task.label:row.d.name,icon)
+      }
+    }
+    function device(r){
+      const {d}=r
+      const state=ctx.expired(d.id)||r.expired?'待刷新':d.link==='unknown'?'连接未确认':
+        env.pending(d.id).includes('check')?'检查中':''
+      const activity=r.running.length?r.running.length+' 项执行中':r.waiting.length?'等回复':
+        r.role==='coordinator'?'主控':r.role==='service'?'只读':ctx.version(d)
+      link({id:d.id},d.name,[d.runtime,state||activity].join(' · '),r.role==='service'?'house':'devices',state?'off':'on')
+      if(scope.id===d.id)for(const bot of r.bots){
+        const target={id:d.id,bot:bot.id}
+        if(!shown.has(M.key(target)))link(target,bot.name,bot.role,env.face(bot.avatar))
+      }
+    }
+    group('已置顶',panel.hidden?pinned.slice(0,3):pinned,'pin')
+    group('最近对话',panel.hidden?recent.slice(0,Math.max(0,3-pinned.length)):recent,'activity')
+    if(!panel.hidden){
+      if(devices.length)list.append(node('h3','',devices.length===ctx.rows.length?'切换设备':'其他设备'))
+      devices.forEach(device)
+    }
+    replaceList(rail,list)
+  }
+  function showRelated(){
+    const visible=!toggle.hidden&&(split.matches?!collapsed:peek)
+    const changed=(!related.hidden)!==visible
+    related.hidden=!visible
+    toggle.setAttribute('aria-expanded',String(visible))
+    toggle.setAttribute('aria-label',visible?'收起相关工作':'查看相关工作')
+    toggle.title=toggle.getAttribute('aria-label')
+    toggle.replaceChildren(glyph('menu'),node('span','',visible&&!split.matches?'返回':'动态'))
+    if(changed&&split.matches)resize()
+  }
+  toggle.onclick=()=>{
+    if(split.matches)collapsed=!collapsed
+    else peek=!peek
+    showRelated()
+  }
+  split.addEventListener('change',()=>{peek=false;showRelated()})
+  function sidebars(ctx){
+    railList(ctx)
+    if(panel.hidden)return
+    const groups=M.relatedWork(ctx,scope,room().view)
+    toggle.hidden=!groups.length
+    if(!groups.length)peek=false
+    showRelated()
+    const list=node('div')
+    for(const {title,rows} of groups){
+      const heading=node('h3','',title)
+      heading.append(node('span','',String(rows.length)))
+      list.append(heading)
+      const expanded=room().expanded.has(title)
+      for(const {t,when,kind,device,partial} of expanded?rows:rows.slice(0,4)){
+        if(device){
+          const {d}=device
+          const b=button('','',()=>resume({id:d.id}),'cue-work')
+          b.dataset.ref='device-'+d.id
+          const state=device.expired||ctx.expired(d.id)?'待刷新':d.link==='unknown'?'连接未确认':ctx.version(d)
+          b.append(glyph('devices'),env.label(d.name,[d.runtime,state,partial?'负载需复核':''].filter(Boolean).join(' · ')),glyph('next'))
+          list.append(b)
+          continue
+        }
+        const target=M.focusTask(t),current=scope.task===t.id
+        const b=button('','',()=>current?env.detail(target):resume(target),'cue-work')
+        b.dataset.ref=t.id
+        b.dataset.status=kind||t.status
+        const state=kind==='done'?'成功':kind==='upcoming'?(t.job.source==='codex'?'预计':''):t.label
+        const detail=[t.d.name,when?env.moment(when,ctx.now):'',current?'查看记录':state].filter(Boolean)
+        b.append(glyph(({attention:'pulse',review:'inbox',waiting:'clock',running:'bolt',planned:'schedules',upcoming:'schedules',done:'done'})[b.dataset.status]||'records'),
+          env.label(t.title,detail.join(' · ')),glyph('next'))
+        list.append(b)
+      }
+      if(rows.length>4){
+        const more=button(expanded?'收起':'另外 '+(rows.length-4)+' 项','',()=>{
+          if(expanded)room().expanded.delete(title)
+          else room().expanded.add(title)
+          sidebars(context())
+        },'cue-more')
+        more.setAttribute('aria-expanded',String(expanded))
+        more.dataset.ref='group-'+title
+        list.append(more)
+      }
+    }
+    replaceList(related,list)
   }
   const dictation=window.CueDictation.create({
     Recognition:window.SpeechRecognition||window.webkitSpeechRecognition,
@@ -91,6 +219,7 @@
     activity.hidden=!brief
     $('toChat').setAttribute('aria-pressed',String(!panel.hidden))
     $('toMap').setAttribute('aria-pressed',String(panel.hidden&&env.onMap()))
+    sidebars(ctx)
     buttons()
   }
   function say(text,extras={}){
@@ -106,6 +235,7 @@
   function badge(){
     returnButton.hidden=!unread.size
     returnButton.textContent=unread.size?unread.size+' 个新回报':''
+    railList(context())
   }
   returnButton.onclick=()=>{
     const first=unread.values().next().value
@@ -173,11 +303,18 @@
       if(scope.id){
         lead.append(node('p','',M.snapshot(ctx,scope)))
         if(info.task)reference(lead,info.task)
-        else for(const t of M.issues(ctx,scope.id).slice(0,4))reference(lead,t)
+        else if(!info.missing&&!info.bot)for(const t of M.issues(ctx,scope.id).filter(t=>!ctx.deferred(t)).slice(0,4))reference(lead,t)
       }else{
-        const issues=M.issues(ctx)
-        lead.append(node('p','',ctx.rows.length+' 台设备 · '+issues.length+' 项工作需关注。可以问「今天完成了什么？」或「谁现在有空？」'))
-        for(const t of issues.slice(0,3))lead.append(button(t.d.name+' · '+t.title,'next',()=>inspect(t),'cue-ref'))
+        const focus=M.relatedWork(ctx,scope)[0]
+        const suggestion=focus?.rows[0]
+        const first=suggestion?.t
+        if(first){
+          const timing=suggestion.when&&env.moment(suggestion.when,ctx.now)
+          const state=suggestion.kind==='done'?timing+' 已成功':suggestion.kind==='upcoming'?'预计 '+timing+' 运行':
+            ({review:'有了回复，等你验收',running:'正在执行',waiting:'还在等回复'})[first.status]||first.label
+          lead.append(node('p','',first.d.name+'的「'+first.title+'」'+state+'。'),
+            button(first.status==='attention'&&!timing?'查看原因':'查看这项工作','arrow',()=>inspect(first),'cue-ref'))
+        }else lead.append(node('p','',ctx.rows.length?'可以问我「设备状态怎么样？」或「谁现在有空？」':'还没有可查看的设备。可以先回全景查看接入情况。'))
       }
       stream.append(lead)
     }
@@ -214,6 +351,8 @@
     if(bottom&&unread.delete(room()))badge()
   }
   function open(){
+    peek=false
+    room().visit=++visit
     if(panel.hidden){
       origin={y:window.scrollY,tab:env.getData().tab}
       panel.hidden=false
@@ -227,9 +366,11 @@
     dictation.cancel()
     dismiss()
     panel.hidden=true
+    peek=false
     document.body.classList.remove('cue-talking')
     document.querySelector('#desktop main').inert=false
     if(origin?.tab===env.getData().tab)window.scrollTo(0,origin.y)
+    resize()
     status()
   }
   function interrupt(){
@@ -250,6 +391,9 @@
     dismiss()
     voice.replaceChildren()
     scope=target
+    peek=false
+    room().visit=++visit
+    related.scrollTop=0
     setValue(room().draft)
     status();draw()
     env.mark()
@@ -341,7 +485,7 @@
       if(inflight?.owner===room())interrupt()
       unread.delete(room());badge()
       for(const [id,watch] of routes)if(watch.owner===room())routes.delete(id)
-      rooms.delete(M.key(scope));setValue('');buttons();draw();return
+      rooms.delete(M.key(scope));setValue('');status();draw();return
     }
     if(a.kind==='model')return askModel(a.query)
     const next=M.plan(context(),scope,a.prompt).plan
@@ -355,6 +499,13 @@
     if(dictation.active()||composing)return
     const text=input.value.trim()
     if(!text)return
+    const destination=window.CueNavigation.command(text)
+    if(destination){
+      dismiss();setValue('');voice.replaceChildren()
+      buttons()
+      env.navigate(destination)
+      return
+    }
     const ctx=context()
     const dest=M.resolve(ctx,scope,text)
     if(dest.error){voice.textContent=dest.error;return}
@@ -366,12 +517,15 @@
     dismiss()
     setValue('')
     if(response.inspect){
+      room().view=''
       voice.replaceChildren()
       say(text,{user:true})
       inspectDevice(response.inspect)
       return
     }
     select(response.target||dest.scope)
+    room().view=response.view
+    related.scrollTop=0
     voice.replaceChildren()
     say(text,{user:true})
     if(response.model){
@@ -391,12 +545,15 @@
   function reset(){
     dictation.cancel();interrupt();approval=null
     close();rooms.clear();checks.clear();routes.clear();unread.clear();badge();scope={};lastView=lastFocus=''
-    setValue('');voice.replaceChildren()
+    setValue('');voice.replaceChildren();rail.replaceChildren();related.replaceChildren()
+    collapsed=false;visit=0
   }
   input.oninput=()=>{
     if(dictation.active())return
     if(approval){dismiss();draw()}
+    const changed=!!room().draft!==!!input.value
     room().draft=input.value
+    if(changed)railList(context())
     voice.replaceChildren()
     resize();buttons()
   }
@@ -421,6 +578,7 @@
   $('cueBack').onclick=close
   $('cueClear').onclick=()=>{
     dictation.cancel()
+    peek=false;showRelated()
     approval={kind:'clear',label:'清空当前对象的对话和草稿吗？',key:M.key(scope),expires:Date.now()+120000}
     buttons();draw()
   }
@@ -434,7 +592,10 @@
   window.addEventListener('pagehide',()=>{dictation.cancel();interrupt();dismiss()})
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&!e.isComposing&&!document.querySelector('dialog[open]')){
+      if(!$('workspaceNav').hidden&&$('side').contains(e.target))return
       if(dictation.active())dictation.cancel()
+      else if(!panel.hidden&&document.body.classList.contains('side-open'))return
+      else if(peek){peek=false;showRelated()}
       else if(!panel.hidden)close()
       else return
       e.stopImmediatePropagation()

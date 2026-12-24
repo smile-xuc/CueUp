@@ -194,3 +194,52 @@
   #cueReset,#cueScope{min-height:36px}
   #cueReset{padding-inline:14px}
 }
+
+/* Conversations share the same center and composer at every width. */
+.cue-talking #sideTeam{display:none}
+.cue-talking #cueRail{padding-top:10px}
+.cue-talking #side #primaryNav :is(button[aria-pressed=true],button[aria-current]){background:none;color:inherit}
+.cue-talking #side #primaryNav :is(button[aria-pressed=true],button[aria-current]) .brief strong{color:var(--text)}
+#cueContext{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#cueRail h3,#cueContext h3{font-size:12px;font-weight:560;color:var(--weak);margin:20px 10px 5px}
+#cueContext h3{display:flex;align-items:center;justify-content:space-between;gap:6px;overflow-wrap:anywhere}
+#cueContext h3 span{font-weight:450;font-variant-numeric:tabular-nums}
+#cueContext h3:first-child{margin-top:5px}
+.cue-more{font-size:12px;color:var(--green);padding:8px 10px;margin-left:26px}
+.cue-more:hover{text-decoration:underline}
+.cue-shortcut,.cue-work{display:flex;align-items:center;width:100%;padding:9px 10px;gap:10px;text-align:left;border-radius:10px;min-height:44px}
+.cue-shortcut:hover,.cue-work:hover,#cueToggle:hover{background:#edf2ed}
+.cue-shortcut .brief,.cue-work .brief{gap:2px;line-height:1.44}
+.cue-shortcut .brief strong,.cue-work .brief strong{font-size:13.5px;font-weight:530;letter-spacing:0}
+.cue-shortcut[aria-current] strong{color:var(--green);font-weight:600}
+.cue-shortcut .mascot{width:19px;height:19px;margin-left:13px}
+.cue-shortcut .led{height:6px;width:6px}
+.cue-work{align-items:flex-start;padding-block:11px}
+.cue-work .brief strong,.cue-work .brief small{white-space:normal;overflow-wrap:anywhere}
+.cue-work .glyph{color:var(--green);width:16px;height:16px;margin-top:2px}
+.cue-work .glyph:last-child{align-self:center;color:var(--weak);width:13px}
+.cue-work[data-status=attention] .glyph:first-child{color:#b54623}
+.cue-work[data-status=review] .glyph:first-child,.cue-work[data-status=waiting] .glyph:first-child{color:#b16b1a}
+#cueToggle{display:flex;align-items:center;gap:5px;border-radius:8px;color:var(--weak);font-size:13px;padding:8px;flex:none}
+#cueToggle .glyph{transform:scaleX(-1);width:16px;height:16px}
+#cueToggle[aria-expanded=true]{color:var(--green);background:var(--mint)}
+#cueContext{padding:18px 14px max(20px,env(safe-area-inset-bottom));background:#fff}
+@media(min-width:800px){
+  .cue-talking:has(#cueContext:not([hidden])){--cue-right:clamp(264px,21vw,344px)}
+  .cue-talking #conversation,.cue-talking #cueBar{right:var(--cue-right,0px)}
+  #cueContext{position:fixed;right:0;top:var(--cue-header);bottom:0;width:var(--cue-right);border-left:1px solid var(--line)}
+}
+@media(width < 800px){
+  #conversation:has(#cueContext:not([hidden])) :is(#cueStream,#cueBackground){display:none}
+  #cueContext{flex:1;min-height:0}
+  #cueToggle{min-height:42px}
+}
+@media(max-width:480px){
+  .cue-head{gap:7px;padding:8px 10px}
+  #cueToggle .glyph{display:none}
+}
+@media(max-width:359px){
+  .cue-head{gap:4px}
+  #cueToggle{padding-inline:5px}
+  .cue-head strong{font-size:13px}
+}

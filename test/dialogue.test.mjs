@@ -16,6 +16,78 @@ function fixture(){
 }
 const task=ctx=>ctx.items.find(t=>t.title==='订阅源同步')
 
+test('recent conversations use local visits, drafts and unread reports without repeating a pin or device',()=>{
+  const ctx=fixture(),pin=Q.focusTask(task(ctx))
+  const room=(scope,visit)=>({scope,visit,messages:[{}]})
+  const older=room({id:'linux'},1),draft={...room({id:'mini'},5),draft:'草稿',messages:[]}
+  const recent=room({id:'mini',bot:'editor'},3)
+  const rooms=[room({},6),older,draft,recent,room(pin,7),room({id:'deleted'},8),room({...pin,id:'studio'},9),
+    {...room({id:'win'},10),messages:[]}]
+  ctx.pins=[pin.task,'removed']
+  const picked=Q.shortcuts(ctx,rooms,new Set([older]))
+  assert.deepEqual(picked.pinned,[pin])
+  assert.deepEqual(picked.recent,[older.scope,draft.scope,recent.scope])
+  assert.deepEqual(picked.devices.map(r=>r.d.id),['studio','air','win'])
+  assert.deepEqual(Q.shortcuts(ctx,[],new Set()).recent,[])
+})
+test('the right column follows the actual local answer and separates future times from successful runs',()=>{
+  const ctx=fixture(),scope={id:'mini'}
+  const work=text=>Q.relatedWork(ctx,scope,Q.answer(ctx,scope,text).view)
+  const today=work('今天完成了哪些计划？'),next=work('接下来做什么？')
+  assert.deepEqual(today.map(g=>g.title),['今日成功的计划'])
+  assert.deepEqual(next.map(g=>g.title),['接下来的计划'])
+  assert.ok(next[0].rows.every(({t,kind,when})=>t.d.id==='mini'&&kind==='upcoming'&&Date.parse(when)>ctx.now))
+  assert.ok(today[0].rows.every(({t,kind,when})=>t.d.id==='mini'&&kind==='done'&&Date.parse(when)<=ctx.now))
+  const first=next[0].rows[0]
+  assert.notEqual(first.when,today[0].rows.find(r=>r.t.id===first.t.id).when)
+  assert.equal(work('正在执行什么？').length,0)
+  assert.deepEqual(Q.relatedWork(ctx,{},'running').flatMap(g=>g.rows.map(r=>r.t.status)),['running'])
+  ctx.expired=()=>true
+  assert.deepEqual(work('今天完成了什么'),[])
+  assert.deepEqual(work('下一项计划'),[])
+})
+test('candidate and version views reuse the question scope and respect availability and inference location',()=>{
+  const ctx=fixture()
+  const machines=(q,scope={})=>Q.relatedWork(ctx,scope,Q.answer(ctx,scope,q).view).flatMap(g=>g.rows.map(r=>r.device.d.id))
+  assert.deepEqual(machines('谁有空？'),['mini','win'])
+  assert.deepEqual(machines('谁有本地算力能接单？'),[])
+  ctx.candidates[0].compute='lan'
+  assert.deepEqual(machines('谁有本地算力能接单？'),['mini'])
+  ctx.expired=id=>id==='mini'
+  assert.deepEqual(machines('谁有空？'),['win'])
+  assert.deepEqual(machines('什么版本？',{id:'air'}),['air'])
+  ctx.eligible=()=>false
+  assert.deepEqual(machines('谁有空？'),[])
+})
+test('a bot only shows its own work and explicitly linked monitor, a task can show related project work',()=>{
+  const ctx=fixture(),bot={id:'win',bot:'main'},t=task(ctx)
+  const rows=(scope,view)=>Q.relatedWork(ctx,scope,view).flatMap(g=>g.rows.map(r=>r.t))
+  assert.deepEqual(rows(bot).map(t=>t.title),['确认 Edge 测试范围'])
+  assert.deepEqual(rows({id:'mini',bot:'editor'}),[])
+  ctx.watchFor=()=>t.run
+  assert.deepEqual(rows(bot,'issues'),[t])
+  assert.deepEqual(rows({id:'mini',bot:'editor'},'issues'),[])
+  const selected=Q.focusTask(t)
+  assert.deepEqual(rows(selected).map(t=>t.title),['订阅源同步','网页资料同步'])
+  assert.deepEqual(rows({...selected,id:'mini'}),[])
+  ctx.deferred=x=>x.id===t.id
+  assert.ok(!rows({id:'win'}).includes(t))
+  assert.ok(rows({id:'win'},'issues').includes(t))
+  t.ambiguous=true
+  assert.ok(!rows({id:'win'},'issues').includes(t))
+})
+test('linked receipts have a single place even if they also share the project',()=>{
+  const ctx=fixture(),source=task(ctx)
+  const run={source:'desk',id:'linked',bot:'main',context:{batch:'a'.repeat(32),origin:source.id},recordedAt:ctx.snapshot.capturedAt}
+  const receipt={...source,id:'receipt',run,status:'review'}
+  ctx.items.push(receipt)
+  const groups=Q.relatedWork(ctx,Q.focusTask(source))
+  assert.deepEqual(groups.map(g=>g.title),['当前工作','关联记录','同项目 · 资料同步'])
+  assert.equal(groups.flatMap(g=>g.rows).filter(r=>r.t===receipt).length,1)
+  assert.deepEqual(Q.relatedWork(ctx,Q.focusTask(source),'receipts')[0].rows.map(r=>r.t),[receipt])
+  assert.deepEqual(Q.relatedWork(ctx,{id:'mini'},'receipts'),[])
+})
+
 test('a named device, bot, team or job sets a distinct conversation context',()=>{
   const ctx=fixture(),mini={id:'mini'}
   assert.deepEqual(Q.resolve(ctx,mini,'＠测试工程师 现在忙吗').scope,{id:'win',bot:'main'})

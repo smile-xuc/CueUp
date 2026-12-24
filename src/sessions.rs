@@ -348,6 +348,19 @@ fn blocked(batch: &str, turns: &[Turn<'_>]) -> Value {
     json!({"batch":batch, "reason":"admission_failed","results":results})
 }
 pub async fn execute(args: &[&str]) -> Result<Value> {
+    execute_inner(args, None).await
+}
+
+// Only a single, confirmed coordinator CLI relay can supply an in-memory prompt.
+pub(crate) async fn board_turn(args: &[&str], prompt: Vec<u8>) -> Result<Value> {
+    ensure!(matches!(
+        args,
+        ["run", _, "--project", _, "--action", _, "--confirm"]
+    ));
+    execute_inner(args, Some(prompt)).await
+}
+
+async fn execute_inner(args: &[&str], prompt: Option<Vec<u8>>) -> Result<Value> {
     let confirmed = args.last() == Some(&"--confirm");
     let args = args.strip_suffix(&["--confirm"]).unwrap_or(args);
     let (args, background, worker, batch) = match args {
@@ -371,8 +384,13 @@ pub async fn execute(args: &[&str]) -> Result<Value> {
         );
     }
     let dir = dir.ok_or_else(|| anyhow::anyhow!("private directory"))?;
-    ensure!(!std::io::stdin().is_terminal());
-    let data = crate::input(8192)?;
+    let data = if let Some(bytes) = prompt {
+        ensure!(bytes.len() <= 8192);
+        bytes
+    } else {
+        ensure!(!std::io::stdin().is_terminal());
+        crate::input(8192)?
+    };
     ensure!(!std::str::from_utf8(&data)?.trim().is_empty() && !data.contains(&0));
     if background {
         return detach(args, &data, &batch).await;

@@ -4,7 +4,7 @@
 [data-view=tasks] .topline{flex:none}
 [data-view=tasks] #desktop>main.wrap{padding-inline:0;max-width:none;margin:0;display:flex;flex:1;flex-direction:column;min-height:0}
 [data-view=tasks] #desktop :is(#age,#progress,#journalError,#notice,#error){margin:0;padding:6px var(--inset);border-radius:0}
-#taskUpdates{margin-left:auto;color:var(--green);font-size:12px;font-weight:600}
+#side #taskUpdates{color:var(--green);font-size:12px;font-weight:600}
 #backTasks{display:flex;align-items:center;gap:5px;font-size:13px;color:var(--green);white-space:nowrap;border-right:1px solid var(--line);padding-right:14px}
 #taskDesk{--list:clamp(272px,23vw,340px);flex:1;min-height:380px;display:grid;grid-template-columns:var(--list) minmax(0,1fr);color:var(--text);background:white}
 #taskDesk *{min-width:0}

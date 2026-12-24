@@ -2,6 +2,8 @@
 ;(function(root){
   'use strict'
   const D=typeof module!=='undefined'?require('./model.js'):root.Desk
+  const T=typeof module!=='undefined'?require('./task-model.js'):root.CueTaskModel
+  const O=typeof module!=='undefined'?require('./organizer.js'):root.CueOrganizer
   const key=s=>JSON.stringify([s.id||'',s.bot||'',s.task||''])
   const names=list=>list.map(x=>x.title).join('、')
   const norm=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/g,'')
@@ -39,7 +41,7 @@
   }
   function scopeInfo(ctx,scope){
     const row=ctx.rows.find(r=>r.d.id===scope.id)
-    const task=ctx.items.find(t=>t.id===scope.task&&t.d.id===scope.id)
+    const task=scope.task?ctx.items.find(t=>t.id===scope.task&&t.d.id===scope.id):undefined
     const bot=row?.bots.find(b=>b.id===scope.bot)
     const missing=(scope.id&&!row)||(scope.task&&!task)||(scope.bot&&!bot)
     return {row,task,bot,missing,name:missing?'来源已变化':row?[row.d.name,task?.title||bot?.name].filter(Boolean).join(' / '):'整个团队'}
@@ -106,6 +108,96 @@
       '记录于 '+at(r.metrics?.asOf||r.recordedAt)].filter(Boolean).join('\n')
   }
   const stale=(ctx,r)=>r.expired||ctx.expired(r.d.id)
+  // Only local navigation signals and validated records shape the two rails.
+  // Neither assistant text nor a stored transcript is a source of UI actions.
+  function shortcuts(ctx,rooms,unread){
+    const byId=new Map(ctx.items.map(t=>[t.id,t]))
+    const pinned=(ctx.pins||[]).map(id=>byId.get(id))
+      .filter(t=>t&&!t.ambiguous).map(focusTask)
+    const seen=new Set(pinned.map(key))
+    const recent=[...rooms].filter(r=>r.scope.id&&(r.messages.length||r.draft||unread.has(r))&&
+      !seen.has(key(r.scope))&&(r.scope.task?byId.get(r.scope.task)?.d.id===r.scope.id:!scopeInfo(ctx,r.scope).missing))
+      .sort((a,b)=>Number(unread.has(b))-Number(unread.has(a))||b.visit-a.visit)
+      .slice(0,5).map(r=>r.scope)
+    const shown=new Set(recent.map(key))
+    return {pinned,recent,devices:ctx.rows.filter(r=>!shown.has(key({id:r.d.id}))),shown}
+  }
+  function candidates(ctx,rows,lan){
+    return ctx.candidates.filter(c=>{
+      const r=rows.find(r=>r.d.id===c.id)
+      return r&&!stale(ctx,r)&&!c.running&&!c.waiting&&!c.dueSoon&&!r.stale&&
+        (!lan||c.compute==='lan')&&ctx.eligible(r,r.bots[0])
+    })
+  }
+  function forBot(ctx,bot){
+    const watch=ctx.watchFor?.(bot)
+    return t=>t.d.id===bot.device&&((t.run?.source==='desk'&&t.run.bot===bot.id)||
+      (watch&&t.run?.source==='monitor'&&t.run.id===watch.id))
+  }
+  function relatedWork(ctx,scope,view){
+    const {row,task,bot,missing}=scopeInfo(ctx,scope)
+    if(missing)return []
+    const groups=[],seen=new Set()
+    function add(title,items,time,kind){
+      const rows=[]
+      for(const t of items){
+        if(!t||t.ambiguous||seen.has(t.id))continue
+        seen.add(t.id)
+        rows.push({t,when:time?.(t),kind})
+      }
+      if(rows.length)groups.push({title,rows})
+    }
+    const visible=t=>!ctx.deferred?.(t)
+    const rows=row?[row]:ctx.rows
+    if(view==='capacity'||view==='lan'){
+      const choices=candidates(ctx,rows,view==='lan').map(c=>({device:rows.find(r=>r.d.id===c.id),partial:c.partial}))
+      return choices.length?[{title:view==='lan'?'局域网算力候选':'候选工作机',rows:choices}]:[]
+    }
+    if(view==='version')return rows.length?[{title:'版本信息',rows:rows.map(device=>({device}))}]:[]
+    if(view==='receipts'){
+      add('派单回执',receipts(ctx,scope),t=>t.run.recordedAt)
+      return groups
+    }
+    if(task&&view!=='done'&&view!=='next'){
+      add('当前工作',[task])
+      add('关联记录',O.related(task,ctx.items).filter(visible))
+      if(task.project)add('同项目 · '+task.project,ctx.items.filter(t=>t.project===task.project&&visible(t)))
+      return groups
+    }
+    // Plans belong to a device, even when asked from a bot or task.
+    const items=bot&&view!=='done'&&view!=='next'?ctx.items.filter(forBot(ctx,bot)):ctx.items
+    const available=new Set(rows.filter(r=>!stale(ctx,r)&&r.d.link!=='unknown').map(r=>r.d.id))
+    const active=items.filter(t=>available.has(t.d.id)&&t.status!=='stale'&&(view||visible(t)))
+    function schedule(type,title,field){
+      const jobs=new Map(active.filter(t=>t.job).map(t=>[t.id,t]))
+      const times=new Map()
+      const ordered=rows.flatMap(r=>r[type]).sort((a,b)=>(Date.parse(a[field])-Date.parse(b[field]))*(type==='done'?-1:1))
+      for(const j of ordered)times.set(T.jobKey(j),j[field])
+      add((bot||task?'所属设备 · ':'')+title,[...times.keys()].map(id=>jobs.get(id)),t=>times.get(t.id),type)
+    }
+    if(view==='done')schedule('done','今日成功的计划','successAt')
+    else if(view==='next')schedule('upcoming','接下来的计划','nextAt')
+    else if(view==='issues'){
+      add('需要核对',active.filter(t=>t.status==='attention'))
+      const offline=rows.filter(r=>!available.has(r.d.id)).map(device=>({device}))
+      if(offline.length)groups.push({title:'连接待核实',rows:offline})
+    }
+    else{
+      const byStatus=s=>active.filter(t=>t.status===s)
+      if(view!=='running'){
+        add('需要核对',byStatus('attention'))
+        add('待验收',byStatus('review'))
+      }
+      add('执行中',byStatus('running'))
+      if(view!=='running')add('等待回复',byStatus('waiting'))
+      if(!groups.length&&!view){
+        add('项目监测',byStatus('monitor'))
+        schedule('upcoming','接下来的计划','nextAt')
+        if(!groups.length)schedule('done','今日成功的计划','successAt')
+      }
+    }
+    return groups
+  }
   function line(ctx,r,type){
     const {d}=r
     const prefix=d.name+' · '
@@ -147,11 +239,11 @@
       plan:{preferred,body,project:task?.project||'',origin:task?.id||'',stamp:JSON.stringify([name,task?.stamp,preferred?.id,preferred?.name,preferred?.role,body])}}
   }
   function answer(ctx,scope,text){
-    const {row,task,missing}=scopeInfo(ctx,scope)
+    const {row,task,bot,missing}=scopeInfo(ctx,scope)
     if(missing)return {text:'所选来源已变化，请重新选择。'}
     const rows=row?[row]:ctx.rows
-    const refs=task?[task]:issues(ctx,scope.id)
-    const reply=(text,items=[])=>({text,refs:items.slice(0,8).map(t=>t.id)})
+    const refs=task?[task]:bot?issues(ctx,scope.id).filter(forBot(ctx,bot)):issues(ctx,scope.id)
+    const reply=(text,items=[],view='')=>({text,refs:items.slice(0,8).map(t=>t.id),view})
     if(/^(是|否|好|好的|可以|确认|确定|取消|yes|no)[。！!]?$/i.test(text))return reply('文字或听写不能批准操作。需要确认时，请核对范围并点按对应的「是」或「否」。')
     if(/^(问模型|请模型|ai)[：:\s]/i.test(text))return {model:true}
     if(/后台(任务|工作|进度|有|在|还|怎么样)|派单进度|任务回执|刚才.{0,8}(派|交给|任务|进度)|后台[？?]?$/.test(text)&&!/帮我.{0,10}(跑|做|执行|安排|写|修复)/.test(text)){
@@ -159,7 +251,7 @@
       const active=ctx.live?rows.filter(r=>ctx.inspecting?.includes(r.d.id)):[]
       const lines=active.map(r=>r.d.name+' · 正在检查连接，结果会回到发起对话。')
       if(work.length)lines.push((ctx.live?'最近的派单回执':'离线报告中的派单回执')+'（'+work.length+' 条）',...work.slice(0,8).map(receiptText))
-      return reply(lines.join('\n')||'当前范围没有会话派单回执。仅凭任务单预览无法确认是否已派发。',work)
+      return reply(lines.join('\n')||'当前范围没有会话派单回执。仅凭任务单预览无法确认是否已派发。',work,'receipts')
     }
     if(/桌面画面|远程桌面|看.{0,6}屏幕|接管键鼠/.test(text))return reply('当前没有看屏或接管权限。可以查询该设备的任务与运行状态。')
     if(inspection(text)){
@@ -180,31 +272,29 @@
       return plan(ctx,scope,text)
     }
     if(/有空|空闲|能接|交给谁|适合.{0,5}(跑|做|构建)/.test(text)){
-      const list=ctx.candidates.filter(c=>{
-        const r=rows.find(r=>r.d.id===c.id)
-        return r&&!stale(ctx,r)&&!c.running&&!c.waiting&&!c.dueSoon&&!r.stale&&
-          (!/局域网算力|本地算力/.test(text)||c.compute==='lan')&&ctx.eligible(r,r.bots[0])
-      })
+      const lan=/局域网算力|本地算力/.test(text)
+      const list=candidates(ctx,rows,lan)
       return reply(list.length?list.map(c=>{
         const r=rows.find(r=>r.d.id===c.id)
         return r.d.name+' · '+c.runtime+' '+ctx.version(r.d)+'，已授权，未见在跑、等回复或 15 分钟内排期'+(c.partial?'。观测不全，先复核负载。':'。')
       }).join('\n'):
-        ctx.live?'没有符合授权和当前负载条件的候选，不会自动改派。':'离线快照无法核实当前可接单的设备。')
+        ctx.live?'没有符合授权和当前负载条件的候选，不会自动改派。':'离线快照无法核实当前可接单的设备。',[],lan?'lan':'capacity')
     }
     if(/失败|异常|出错|超时|怎么了|为什么|原因|哪里|哪一?路|怎么办|待关注|诊断|排查/.test(text)){
       if(row&&(stale(ctx,row)||row.d.link==='unknown'))return reply(line(ctx,row))
       const broken=rows.filter(r=>stale(ctx,r)||r.d.link==='unknown').map(r=>line(ctx,r))
       const details=refs.slice(0,4).map(describe)
-      return reply([...broken,...details].join('\n\n')||'当前范围没有可定位的异常。可刷新状态或打开原始记录核实。',refs)
+      return reply([...broken,...details].join('\n\n')||'当前范围没有可定位的异常。可刷新状态或打开原始记录核实。',refs,'issues')
     }
-    if(/版本|version/i.test(text))return reply(snapshot(ctx,scope,'version'))
-    if(/今天.*(完成|成功|做完|做了)|今日|已完成|做完了/.test(text))return reply(snapshot(ctx,scope,'done'))
-    if(/接下来|下一|下次|计划|排期|定时/.test(text))return reply(snapshot(ctx,scope,'next'))
-    if(/谁|状态|进展|在干|在做|在跑|在执行|忙|正在|执行中|在线|概况|总览|团队|情况|任务|工作|进度|跑什么|设备/.test(text))
+    if(/版本|version/i.test(text))return reply(snapshot(ctx,scope,'version'),[],'version')
+    if(/今天.*(完成|成功|做完|做了)|今日|已完成|做完了/.test(text))return reply(snapshot(ctx,scope,'done'),[],'done')
+    if(/接下来|下一|下次|计划|排期|定时/.test(text))return reply(snapshot(ctx,scope,'next'),[],'next')
+    if(/在跑|在执行|执行中|正在做|在运行|跑什么|运行中/.test(text))return reply(snapshot(ctx,scope),[],'running')
+    if(/谁|状态|进展|在干|在做|忙|正在|在线|概况|总览|团队|情况|任务|工作|进度|设备/.test(text))
       return reply(snapshot(ctx,scope),refs)
     return {model:true}
   }
-  const api={key,focusTask,resolve,scopeInfo,issues,receipts,receiptText,routeReceipt,checked,snapshot,describe,answer,plan}
+  const api={key,focusTask,resolve,scopeInfo,issues,receipts,receiptText,routeReceipt,checked,snapshot,describe,answer,plan,shortcuts,relatedWork}
   if(typeof module!=='undefined')module.exports=api
   else root.CueDialogueModel=api
 })(globalThis)

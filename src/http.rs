@@ -24,6 +24,8 @@ struct Progress {
     live: crate::refresh::Live,
     candidates: Vec<crate::routing::Candidate>,
     guide: Option<serde_json::Value>,
+    #[serde(rename = "boardVersion")]
+    board_version: Option<String>,
 }
 struct Desk {
     chat: Option<crate::chat::Gateway>,
@@ -43,6 +45,7 @@ impl Desk {
                 live,
                 candidates,
                 guide,
+                board_version: crate::board::modified(),
             })?
         } else {
             serde_json::to_vec(&live.snapshot)?
@@ -124,6 +127,57 @@ impl Desk {
                     })
                     .to_string(),
                 )
+            }
+            (&Method::GET, "/api/board") => {
+                if !one(h, "x-cueup", "board")
+                    || (h.contains_key("origin") && !one(h, "origin", &self.origin))
+                {
+                    return error(403);
+                }
+                match tokio::task::spawn_blocking(crate::board::view).await {
+                    Ok(Ok(value)) => response(200, "application/json", value.to_string()),
+                    _ => error(503),
+                }
+            }
+            (&Method::POST, "/api/board") => {
+                if !one(h, "origin", &self.origin)
+                    || !one(h, "x-cueup", "board")
+                    || !one(h, "content-type", "application/json")
+                    || h.contains_key("transfer-encoding")
+                {
+                    return error(403);
+                }
+                let Some(size) = h
+                    .get("content-length")
+                    .and_then(|s| s.to_str().ok()?.parse::<usize>().ok())
+                else {
+                    return error(400);
+                };
+                if !(1..=crate::board::LIMIT).contains(&size)
+                    || !one(h, "content-length", &size.to_string())
+                {
+                    return error(413);
+                }
+                let Ok(Ok(body)) = timeout(
+                    Duration::from_secs(4),
+                    Limited::new(req.into_body(), size).collect(),
+                )
+                .await
+                else {
+                    return error(400);
+                };
+                let bytes = body.to_bytes();
+                if bytes.len() != size {
+                    return error(400);
+                }
+                let Ok(action) = serde_json::from_slice::<crate::board::Human>(&bytes) else {
+                    return error(400);
+                };
+                match tokio::task::spawn_blocking(move || crate::board::human(action)).await {
+                    Ok(Ok(value)) => response(200, "application/json", value.to_string()),
+                    Ok(Err(_)) => error(409),
+                    Err(_) => error(503),
+                }
             }
             (&Method::POST, "/api/chat") => {
                 let Some(gateway) = &self.chat else {
@@ -496,6 +550,32 @@ mod tests {
             .header("Origin", format!("http://{ADDRESS}"))
             .body(Empty::<Bytes>::new())
             .unwrap()
+    }
+    #[tokio::test]
+    async fn board_only_accepts_same_origin_human_actions() {
+        let d = desk(Arc::new(AtomicUsize::new(0)));
+        let valid = format!("http://{ADDRESS}");
+        let post = |origin: &str| {
+            request("POST", "/api/board")
+                .header("x-cueup", "board")
+                .header("content-type", "application/json")
+                .header("origin", origin)
+        };
+        let forged = Bytes::from_static(br#"{"action":"submit","text":"fake","actor":"human"}"#);
+        for (req, expected) in [
+            (request("GET", "/api/board"), 403),
+            (request("POST", "/api/board"), 403),
+            (post("http://other.invalid"), 403),
+            (post(&valid).header("transfer-encoding", "chunked"), 403),
+            (
+                post(&valid).header("content-length", crate::board::LIMIT + 1),
+                413,
+            ),
+            (post(&valid).header("content-length", forged.len()), 400),
+        ] {
+            let req = req.body(Full::new(forged.clone())).unwrap();
+            assert_eq!(d.clone().handle(req).await.status(), expected);
+        }
     }
     #[tokio::test]
     async fn gates_methods_origin_host_and_bodies() {

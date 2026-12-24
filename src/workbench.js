@@ -89,7 +89,7 @@
   }
   const storageKey='cueup.roles.v1'
   let profiles=[],memory=false,all=[],db,now,candidates,queue,mode='map',scale=1,drawer=null
-  const folded=new Set()
+  let expandedDevice=''
   function readLocal(){
     if(!live)return
     try{
@@ -132,40 +132,86 @@
     toasting=setTimeout(()=>{el.hidden=true},3100)
   }
 
+  const nav=window.CueNavigation
+  function navItem({id,title,sub,icon=id}){
+    const row=button('',icon,null)
+    row.id=id
+    row.append(label(title,sub))
+    row.setAttribute('aria-label',title)
+    row.setAttribute('aria-description',sub)
+    if(id==='tasks'){
+      const updates=node('small')
+      updates.id='taskUpdates';updates.hidden=true
+      row.lastChild.append(updates)
+    }
+    if(id==='inbox'){
+      const count=node('span')
+      count.id='inboxCount';count.hidden=true
+      row.append(count)
+    }
+    if(['sideBoard','showGuide','addBot'].includes(id))row.setAttribute('aria-haspopup','dialog')
+    return row
+  }
+  $('primaryNav').append(...nav.primary.map(navItem))
+  for(const group of nav.groups){
+    $('workspaceNav').append(node('h3','',group.title),...group.items.map(navItem))
+  }
+  const more=$('cueTools'),back=$('toolsBack')
+  more.append(glyph('overview'),label('更多工具','计划、记录和设备'),glyph('next'))
+  back.prepend(glyph('back'))
+  $('sideTeam').querySelector('summary').append(glyph('down'))
+  function toolsPage(show,focus=true){
+    $('workspaceNav').hidden=!show
+    $('sideHome').hidden=show
+    if(focus)(show?back:more).focus({preventScroll:true})
+  }
+  more.onclick=()=>toolsPage(true)
+  back.onclick=()=>toolsPage(false)
+  $('cueViews').addEventListener('click',()=>toolsPage(false,false))
   function buildSide(){
     const area=$('fleet')
-    area.replaceChildren()
-    for(const r of all.filter(r=>r.role!=='coordinator')){
-      const {d,bots}=r,open=bots.length && !folded.has(d.id)
+    const next=node('div')
+    const active=area.contains(document.activeElement)?document.activeElement.dataset.ref:null
+    $('fleetCount').textContent=String(all.length)
+    $('sideBoard').hidden=!board.available()
+    for(const r of all){
+      const {d,bots}=r,open=bots.length&&expandedDevice===d.id
       const row=node('div','fleet-item')
-      const link=button(d.name,r.role==='service'?'house':'devices',()=>openDetail(d.id),'fleet-link')
+      const link=button(d.name,'',()=>{
+        expandedDevice=bots.length?d.id:''
+        buildSide()
+        openDetail(d.id)
+      },'fleet-link')
+      link.dataset.ref=d.id
+      link.title=[d.name,d.runtime,labelFor(r)].join(' · ')
       identify(link,d.id)
-      link.append(dot(r))
+      link.prepend(dot(r))
+      if(r.role==='coordinator')link.append(node('small','','本机'))
       row.append(link)
       if(bots.length){
-        const toggle=tool((open?'收起':'展开')+d.name,open?'down':'next',()=>{
-          if(open)folded.add(d.id);else folded.delete(d.id)
+        const toggle=tool((open?'收起助手 · ':'展开助手 · ')+d.name,open?'down':'next',()=>{
+          expandedDevice=open?'':d.id
           buildSide()
+          markSelection()
         },'fold')
-        toggle.setAttribute('aria-expanded',String(!!open));row.prepend(toggle)
-      }else row.classList.add('service-row')
-      area.append(row)
+        toggle.dataset.ref='fold:'+d.id
+        toggle.setAttribute('aria-expanded',String(!!open));row.append(toggle)
+      }
+      next.append(row)
       if(open)for(const b of bots){
         const it=button(b.name,'',()=>openDetail(d.id,b.id),'fleet-bot')
+        it.dataset.ref=d.id+':'+b.id
         identify(it,d.id,b.id)
         it.prepend(face(b.avatar));it.title=b.role+' · '+b.backend
         if(D.botRuns(db,b).some(run=>run.state==='review' && !getData().checked.has(run.id)))it.append(node('i','waiting-dot'))
-        area.append(it)
+        next.append(it)
       }
     }
-    const lead=all.find(r=>r.role==='coordinator')
-    const foot=$('localInfo')
-    foot.replaceChildren(lead?machine(lead.d):logo(),label(lead?.d.name||'CueUp',lead?'主网关 · '+labelFor(lead):'本地工作台'),glyph('next'))
-    if(lead)identify(foot,lead.d.id)
-    else delete foot.dataset.device
-    foot.onclick=()=>lead?openDetail(lead.d.id):$('devices').click()
+    area.replaceChildren(next)
+    if(active)Array.from(next.querySelectorAll('button')).find(b=>b.dataset.ref===active)?.focus({preventScroll:true})
     $('inboxCount').textContent=String(queue.length)
     $('inboxCount').hidden=!queue.length
+    $('inbox').setAttribute('aria-label',queue.length?'收件箱，'+queue.length+' 项':'收件箱')
   }
   const queueItems=()=>tasks.buckets().all.map(t=>({title:t.title,sub:[t.d.name,t.bot,t.label].filter(Boolean).join(' · '),
     bad:t.status==='attention',action:()=>tasks.open(t.id)}))
@@ -406,6 +452,8 @@
   }
   function markSelection(){
     const focus=dialogue.scope()
+    if(drawer===showInbox)$('inbox').setAttribute('aria-current','true')
+    else $('inbox').removeAttribute('aria-current')
     for(const el of document.querySelectorAll('button[data-device]')){
       const match=focus.id===el.dataset.device
       el.classList.toggle('in-path',match && !el.dataset.bot && !!focus.bot)
@@ -602,6 +650,7 @@
       el.append(rowLink(d.name,labelFor(r)+' · '+d.runtime+' '+versionText(d),()=>openDetail(id),'devices'))
       const eligible=canAssign(r,b)||(!live&&getData().example&&r.role==='worker'&&b.engine==='native'&&online(r))
       if(eligible)info.append(button('新建任务','plus',()=>compose(b),'launch'))
+      if(board.available()&&(b.configured||b.id==='main'))info.append(button('协作留言','activity',()=>board.open(id+':'+key),'action'))
       info.append(button('设备记录','records',()=>jump(()=>env.records({device:id})),'action'))
       el.append(info)
       const message=b.engine!=='native'?'已登记后端偏好，尚未验证此设备的对应 CLI。不会改派给主 Agent。':
@@ -738,7 +787,7 @@
       D.validateBot(bot)
       profiles=profiles.filter(p=>p.device!==device.value || p.bot.id!==uid)
       profiles.push({device:device.value,bot,...(watch.value?{watch:watch.value}:{})})
-      saveLocal();folded.delete(device.value)
+      saveLocal();expandedDevice=device.value
       dismiss();drawer=null;$('findBot').value='';render();openDetail(device.value,uid)
       toast(memory||!live?'已在本页更新，刷新后重置':existing?'已保存 Bot 资料':'已关联到 '+r.d.name)
     },'launch')
@@ -858,10 +907,15 @@
     task.addEventListener('click',lookup)
     task.focus()
   }
-  const tasks=window.CueTasks({...env,glyph,button,tool,label,toast,botName:eventName,focusWork:t=>dialogue.focusWork(t),
+  const tasks=window.CueTasks({...env,glyph,button,tool,label,toast,botName:eventName,focusWork:t=>dialogue.focusWork(t),board:t=>board.open('',t),
     prepare:(t,text,kind)=>compose(t.run?.bot?botBy(t.d.id,t.run.bot):null,text,t.project,t.id,kind?{kind,receipt:t.run.id.slice(4),device:t.d.id,bot:t.run.bot}:null)})
-  const dialogue=window.CueDialogue({...env,glyph,button,logo,compose,onMap,
+  const board=window.CueBoard({...env,glyph,button,tool,face,label,compose,botBy,byID,
+    tasks,canAssign,rows:()=>all})
+  $('sideBoard').onclick=()=>board.open()
+  const dialogue=window.CueDialogue({...env,glyph,button,logo,compose,onMap,face,label,
+    navigate:id=>$(id).click(),
     context:()=>({...getData(),rows:all,items:tasks.items(),live,version:versionText,
+      pins:tasks.pins(),deferred:t=>!!tasks.notice(t)?.until,watchFor,
       expired:id=>expired(id)||(live&&Date.now()-Date.parse(db.capturedAt)>300000),problem:env.problem,
       eligible:(r,b)=>!!b&&(canAssign(r,b)||(!live&&getData().example&&r.role==='worker'&&b.engine==='native'&&online(r)))}),
     active:tasks.active,mark:markSelection,clear:()=>{if(selection)closePanel()},
@@ -895,10 +949,11 @@
     $('home').hidden=!overview||mapView
     $('routing').hidden=mapView||$('routing').hidden
     $('syncTime').textContent=live?'更新于 '+hm(db.capturedAt):data.example?'离线示例 · 虚构设备与任务':'离线报告'
-    $('breadcrumb').textContent=overview?'调度中心':data.tab==='tasks'?'工作模式':$('heading').textContent
+    $('breadcrumb').textContent=overview?'调度中心':data.tab==='tasks'?'全部任务':$('heading').textContent
     $('compose').hidden=!live&&!data.example
     $('autoMenu').hidden=!live
     tasks.update(data)
+    board.update(data)
     dialogue.update()
     queue=queueItems()
     buildSide()
@@ -916,6 +971,10 @@
     const entries=[]
     function add(title,sub,icon,go,other=''){
       entries.push({title,sub,icon,go,search:[title,sub,other].join(' ').toLowerCase()})
+    }
+    for(const item of nav.destinations){
+      if(item.id==='sideBoard'&&!board.available())continue
+      add(item.title,item.sub,item.icon||item.id,()=>$(item.id).click(),item.aliases.join(' '))
     }
     for(const r of all){
       const {d}=r
@@ -938,7 +997,7 @@
       if(!modal.open)$('graph').querySelector('[aria-current]')?.focus({preventScroll:true})
     }
     let current=0,results=[]
-    const search=input('查找设备、Bot、项目或定时任务','',100)
+    const search=input('搜索设备、助手、任务或工具','',100)
     const bar=node('div','find-bar')
     const list=node('div','find-list')
     search.setAttribute('role','combobox')
@@ -988,22 +1047,25 @@
   }
   quick.onclick=openFinder
   finder.onclose=()=>{if(!finder.open)finder.replaceChildren()}
-  for(const id of ['overview','tasks','inbox','projects','schedules','records','activity','devices'])$(id).prepend(glyph(id))
-  for(const [id,key] of Object.entries({toggleSide:'menu',closeSide:'close',addBot:'plus',newBot:'plus',showMap:'tree',showTable:'table',compose:'plus',lens:'search',fitGraph:'max'}))$(id).prepend(glyph(key))
+  for(const [id,key] of Object.entries({toggleSide:'menu',closeSide:'close',newBot:'plus',showMap:'tree',showTable:'table',compose:'plus',lens:'search',fitGraph:'max'}))$(id).prepend(glyph(key))
   $('autoMenu').querySelector('summary').append(glyph('down'))
   $('findBot').oninput=map
   $('showMap').onclick=()=>{mode='map';render()}
   $('showTable').onclick=()=>{mode='list';render()}
-  $('inbox').onclick=showInbox
+  $('inbox').onclick=()=>{inboxFilter='all';showInbox()}
   $('compose').onclick=()=>compose()
   $('addBot').onclick=$('newBot').onclick=()=>editBot()
   const mobile=matchMedia('(max-width:980px)')
   function sidebar(open){
+    const restore=!open&&$('side').contains(document.activeElement)
+    if(!open)toolsPage(false,false)
     $('shade').hidden=!open||!mobile.matches
     document.body.classList.toggle('side-open',open&&mobile.matches)
     document.body.classList.toggle('side-closed',!open&&!mobile.matches)
     $('toggleSide').setAttribute('aria-expanded',String(open))
     $('side').inert=!open
+    if(open&&mobile.matches)$('closeSide').focus({preventScroll:true})
+    else if(restore)$('toggleSide').focus({preventScroll:true})
     redraw()
   }
   sidebar(!mobile.matches)
@@ -1012,10 +1074,12 @@
   $('toggleSide').onclick=()=>sidebar($('side').inert)
   $('shade').onclick=$('closeSide').onclick=()=>sidebar(false)
   $('side').addEventListener('click',e=>{
-    if(mobile.matches&&e.target.closest('button')&&!e.target.closest('.fold'))sidebar(false)
-  })
-  $('side').addEventListener('click',e=>{
-    if(e.target.closest('button:not(.fold)'))dialogue.close()
+    const target=e.target.closest('button')
+    if(!target||target.matches('.fold,#cueTools,#toolsBack,#closeSide'))return
+    if(target.id==='overview')mode='map'
+    if(target.id!=='quickOpen')toolsPage(false,false)
+    if(mobile.matches)sidebar(false)
+    if(!target.closest('#cueRail,#quickOpen,#sideBoard,#showGuide,#addBot'))dialogue.close()
   },true)
   modal.onclose=()=>{if(!modal.open&&!isDocked())closePanel()}
   editor.onclose=()=>{
@@ -1029,6 +1093,11 @@
     if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)el.close()
   })
   document.addEventListener('click',e=>{if(!e.target.closest('#autoMenu'))$('autoMenu').open=false})
+  $('side').addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.isComposing&&!$('workspaceNav').hidden){
+      e.preventDefault();e.stopPropagation();toolsPage(false)
+    }
+  })
   document.addEventListener('keydown',e=>{
     if(document.querySelector('dialog[open]')||e.isComposing)return
     if((e.metaKey||e.ctrlKey)&&!e.altKey&&e.key.toLowerCase()==='k'){
@@ -1047,5 +1116,5 @@
   })
   return {update,remember:tasks.remember,task:tasks.task,schedule:tasks.schedule,storageKey,name:eventName,
     discuss:j=>{const t=tasks.items().find(t=>t.id===window.CueTaskModel.jobKey(j));if(t)dialogue.inspect(t);else toast('同名或过期计划，请先核对来源')},
-    sync:()=>{readLocal();render()},reset:()=>{dialogue.reset();tasks.reset();closePanel();entered=false;profiles=[];mode='map';folded.clear();$('findBot').value=''}}
+    sync:()=>{readLocal();render()},reset:()=>{board.reset();dialogue.reset();tasks.reset();closePanel();entered=false;profiles=[];mode='map';expandedDevice='';toolsPage(false,false);$('sideTeam').open=true;$('findBot').value=''}}
 }

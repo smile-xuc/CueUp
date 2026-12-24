@@ -117,7 +117,7 @@
     if(visible()||data.tab==='overview')showBack=false
     $('backTasks').hidden=!showBack
     if(!visible()){updateBadge();return}
-    $('breadcrumb').textContent='工作模式'
+    $('breadcrumb').textContent='全部任务'
     if(!items.length||!state){
       tree.replaceChildren();tabs.replaceChildren()
       panes.replaceChildren(node('p','task-blank','当前没有可用的任务记录。请先刷新设备，或接入计划、项目监测和任务回执。'))
@@ -136,8 +136,7 @@
   }
   function updateBadge(){
     $('taskUpdates').hidden=!changed.size
-    $('taskUpdates').textContent=String(changed.size)
-    $('taskUpdates').title=changed.size+' 项工作有变化'
+    $('taskUpdates').textContent=changed.size+' 项有更新'
   }
   function enter(id=''){
     pending=id
@@ -419,6 +418,7 @@
     }
     const actions=node('div','task-links')
     actions.append(button(isJob?'查看原计划':monitor?'查看分路诊断':'查看原始记录','arrow',openSource,'task-detail-link'))
+    if(!t.ambiguous&&(live||data.example))actions.append(button('协作留言','activity',()=>env.board(t),'task-detail-link'))
     if(t.run?.state==='review'){
       const checked=data.checked.has(t.run.id)
       actions.append(button(checked?'撤销核对':'标记已核对','check',()=>env.markChecked(t.run,!checked),'action'))
@@ -514,5 +514,5 @@
     }
     if(e.key==='Escape')root.classList.remove('queue-open')
   })
-  return {update,remember,reset,items:()=>items,active:()=>byId.get(state?.active),open:enter,buckets:work.buckets,notice:work.notice,read:work.read,readAll:work.readAll,defer:work.defer,task:r=>enter(M.runKey(r)),schedule:j=>enter(M.jobKey(j))}
+  return {update,remember,reset,items:()=>items,pins:()=>state?.pins||[],active:()=>byId.get(state?.active),open:enter,buckets:work.buckets,notice:work.notice,read:work.read,readAll:work.readAll,defer:work.defer,task:r=>enter(M.runKey(r)),schedule:j=>enter(M.jobKey(j))}
 }

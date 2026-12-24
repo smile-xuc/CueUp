@@ -11,39 +11,52 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 #side{position:fixed;inset:0 auto 0 0;display:flex;flex-direction:column;width:var(--rail);padding:0 13px;background:#fff;border-right:1px solid var(--line);z-index:10;overflow:auto;scrollbar-width:thin;color:#4a6159}
 #side[inert]{display:none}
 #shade{position:fixed;inset:0;background:#18392245;z-index:9}
-.wordmark,.side-title,.fleet-item,.fleet-link,.fleet-bot,#localInfo,#side nav button,.topline,.sync-group,.map-tools,.segment,.segment button,.launch,.filter-bots,.scene .zoom,.stat,.future,.next-title,.dialog-bar,.commands,.row-link,.identity,.action,.dialog-actions,.assignees label,.avatars{display:flex;align-items:center}
+.wordmark,.fleet-item,.fleet-link,.fleet-bot,#side nav button,.topline,.sync-group,.map-tools,.segment,.segment button,.launch,.filter-bots,.scene .zoom,.stat,.future,.next-title,.dialog-bar,.commands,.row-link,.identity,.action,.dialog-actions,.assignees label,.avatars{display:flex;align-items:center}
 .wordmark{color:var(--text);min-height:64px;flex:none;padding:12px 10px 6px}
 #side .tagline{margin:0 0 19px 10px;padding:0;border:0;grid-template-columns:1fr}
 #closeSide{display:none;margin-left:auto}
-#side nav{display:grid;gap:3px;padding:5px 0 17px;border-bottom:1px solid var(--line)}
-#side nav button{width:100%;text-align:left;padding:0 12px;height:38px;gap:12px;border-radius:8px;border:0;color:#4a6159;font-weight:500;font-size:14px}
-#side nav button .glyph{width:18px;height:18px}
-#side nav button[aria-pressed=true]{color:var(--green);background:var(--mint);font-weight:610}
-#side nav button:hover,.fleet-item:hover,.fleet-bot:hover,#localInfo:hover,.topline button:not(.launch):hover,.side-title button:hover,.row-link:hover,.future:hover,.zoom button:hover{background:#f0f3ef;color:var(--green)}
-#inboxCount{margin-left:auto;min-width:20px;line-height:19px;border-radius:6px;color:#915214;background:#fff0da;font-size:12px;text-align:center;font-weight:600}
-.side-title{justify-content:space-between;margin:16px 3px 6px 11px;color:var(--weak);font-weight:580;font-size:12px}
-.side-title button,#toggleSide,#closeSide,#nextStrip>button:last-child,.fold,.dialog-bar button{width:28px;height:28px;border-radius:6px;color:var(--weak);flex-shrink:0}
-#fleet{flex:1;min-height:110px;overflow:auto;scrollbar-width:thin}
-.fleet-item{height:34px;border-radius:7px;margin:3px 0}
-.fleet-link,.fleet-bot{gap:8px;text-align:left;min-width:0;font-weight:510}
-.fleet-link{flex:1;height:100%;padding-right:11px;font-size:13.5px}
-.fleet-link>.glyph{width:16px;color:var(--weak)}
+#overview{display:flex;align-items:center;gap:10px;letter-spacing:inherit}
+#sideHome,#workspaceNav{display:flex;flex:1;flex-direction:column;align-items:stretch;min-height:0}
+#sideScroll,#workspaceNav{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-bottom:10px}
+#sideScroll{flex:1;min-height:86px}
+#side nav{gap:3px}
+#primaryNav{flex-direction:column;align-items:stretch;padding:2px 0 12px;border-bottom:1px solid var(--line)}
+#side nav button,#cueTools{display:flex;align-items:center;flex:none;width:100%;text-align:left;gap:10px;padding:10px;border-radius:10px;border:0;color:#4a6159;font-size:14px}
+#side nav .glyph,#cueTools>.glyph{width:18px;height:18px}
+#side nav .brief,#cueTools .brief{gap:2px;line-height:1.5}
+#side nav .brief strong,#cueTools .brief strong{font-size:14px;font-weight:570;letter-spacing:0}
+#side nav .brief small,#cueTools .brief small{font-size:11.5px}
+#side nav button[aria-pressed=true],#side nav button[aria-current=true]{color:var(--green);background:var(--mint)}
+#side nav button:is([aria-pressed=true],[aria-current=true]) .brief strong{color:var(--green)}
+#side nav button:hover,.fleet-item:hover,.fleet-bot:hover,#cueTools:hover,#sideTeam summary:hover,.topline button:not(.launch):hover,.row-link:hover,.future:hover,.zoom button:hover{background:#f0f3ef;color:var(--green)}
+#side nav #toolsBack{font-weight:560;color:var(--green);font-size:13px}
+#workspaceNav h3,#sideTeam summary{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:560;color:var(--weak);margin:13px 0 2px;padding:6px 10px;border-radius:7px}
+#workspaceNav h3{margin-top:6px}
+#side #workspaceNav button{padding-block:7px}
+#sideTeam summary{cursor:pointer;list-style:none}
+#sideTeam summary::-webkit-details-marker{display:none}
+#sideTeam summary .glyph,#cueTools>.glyph:last-child{width:14px;height:14px;margin-left:auto;color:var(--weak)}
+#sideTeam:not([open]) summary .glyph{transform:rotate(-90deg)}
+#side #cueTools{margin-top:auto;border-top:1px solid var(--line);border-radius:0;padding-block:14px max(14px,env(safe-area-inset-bottom))}
+#inboxCount{position:absolute;right:9px;top:11px;min-width:20px;line-height:19px;padding-inline:4px;border-radius:7px;color:#915214;background:#fff0da;font-size:12px;text-align:center;font-weight:600}
+#side #inbox{position:relative}
+#side #tasks .brief:has(#taskUpdates:not([hidden])) small:first-of-type{display:none}
+#toggleSide,#closeSide,#nextStrip>button:last-child,.fold,.dialog-bar button{width:28px;height:28px;border-radius:6px;color:var(--weak);flex-shrink:0}
+.fleet-item{height:38px;border-radius:8px;margin:2px 0}
+.fleet-link,.fleet-bot{gap:10px;text-align:left;min-width:0;font-weight:510}
+.fleet-link{flex:1;height:100%;border-radius:8px;padding:0 10px 0 15px;font-size:13.5px;gap:14px}
+.fleet-link small{margin-left:auto;font-size:11px;flex:none}
 .fleet-link>span:nth-child(2),.fleet-bot>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fold{width:24px}
+.fold{height:100%;width:33px}
+.fold:hover{background:#deeee6}
 .fold .glyph{width:14px}
-.service-row{padding-left:24px}
 .led,.waiting-dot,.alert-dot{height:7px;width:7px;flex:none;display:inline-block;vertical-align:middle;border-radius:50%;background:#b0c3b9}
 .led.on{background:#49997a}
-.fleet-link .led{margin-left:auto}
 .waiting-dot{background:#b16b1a}
 .alert-dot{background:#bb4115}
 .fleet-bot{font-size:13px;font-weight:450;height:31px;padding-inline:9px;border-radius:7px;color:var(--weak);margin-left:35px;width:calc(100% - 35px)}
 .fleet-bot .mascot{width:21px;height:21px}
 .fleet-bot .waiting-dot{margin-left:auto}
-#localInfo{border-top:1px solid var(--line);padding:14px 6px;gap:10px;margin-top:10px}
-#localInfo .machine-art{width:34px}
-#localInfo .glyph{width:15px;color:var(--weak)}
-#localInfo strong{font-size:13.5px}
 #desktop{margin-left:var(--rail);min-width:0}
 .side-closed #desktop{margin-left:0}
 #desktop>.wrap{max-width:1740px;padding-inline:var(--inset)}
@@ -210,7 +223,6 @@ dialog::backdrop{background:#18392238}
  .map-node .brief strong{font-size:15px}
  .map-node .brief small{font-size:13px}
  .task-count{font-size:12px}
- #side nav button{height:38px}
 }
 @media(min-width:1100px) and (min-height:900px){
  #branches{gap:clamp(20px,3.5vh,46px)}
@@ -241,22 +253,24 @@ dialog::backdrop{background:#18392238}
 @media(max-width:980px){
  #desktop{margin-left:0}
  #closeSide{display:block}
- #side{width:min(284px,88vw)}
+ #side{width:min(304px,90vw)}
+ #side .fleet-item,#side .fleet-bot,#sideTeam summary,#side #toolsBack,#closeSide{min-height:44px}
+ #side .fold{width:44px}
+ #side .brief small{font-size:12px}
+ #quickOpen kbd{display:none}
  .task-count{display:none}
 }
+@media(max-height:520px){
+ #sideHome{min-height:max-content}
+ #sideScroll{flex:none;overflow:visible}
+ #side .tagline{display:none}
+ #side #primaryNav button,#side #cueTools{padding-block:7px}
+}
 @media(max-height:930px) and (min-width:981px){
- #side nav{gap:1px;padding-bottom:10px}
- #side nav button{height:35px}
- .fleet-item{margin:1px 0;height:32px}
- .fleet-bot{height:29px}
  #side .tagline{margin-bottom:13px}
- .side-title{margin-top:10px}
- #localInfo{padding-block:10px}
 }
 @media(max-height:811px) and (min-width:761px){
  #side .tagline{display:none}
- .fleet-item{height:30px}
- .fleet-bot{height:27px}
  .topline{height:56px}
  #panorama{padding-top:13px}
  .map-tools,#mapStats{margin-bottom:9px}
@@ -266,9 +280,6 @@ dialog::backdrop{background:#18392238}
  .map-node{min-height:61px;padding-block:8px}
  .wordmark{min-height:54px;padding-top:9px}
  #side .tagline{margin-bottom:11px}
- #side nav button{height:33px}
- #side nav{padding-bottom:11px}
- .side-title{margin-top:9px}
  #nextStrip{margin-top:12px;padding-block:8px}
 }
 @media(max-width:760px){

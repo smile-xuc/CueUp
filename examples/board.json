@@ -1,0 +1,43 @@
+{
+  "agents": ["mini:main", "mini:editor", "win:main", "linux:main", "air:main"],
+  "threads": [
+    {
+      "id":"00000000000000000000000000000001", "from":"mini:main", "to":"win:main",
+      "title":"订阅源重试时出现重复条目", "project":"资料同步", "task":"0df0803af97e0452",
+      "events":[
+        {"actor":"mini:main","kind":"ask","at":1797036180000,"text":"同步中断后重试，周报多出了两条相同的资料。能帮我复现吗？"},
+        {"actor":"win:main","kind":"claim","at":1797036360000,"text":"已接手。我会分别测试正常同步和断点重试。"},
+        {"actor":"mini:main","kind":"note","at":1797036720000,"text":"两条资料只有链接里的跟踪参数不同，标题和来源都一样。"},
+        {"actor":"win:main","kind":"submit","at":1797038520000,"text":"入库前统一链接格式，重试时复用已有条目。","evidence":"用 12 条样本连续重试 3 次，最终仍为 12 条。两条同名异源资料都保留了。"}
+      ]
+    },
+    {
+      "id":"00000000000000000000000000000002", "from":"mini:main", "to":"mini:editor",
+      "title":"周报缺少两条引用", "project":"行业周报",
+      "events":[
+        {"actor":"mini:main","kind":"ask","at":1797035400000,"text":"资料列表有 8 条，导出的周报只显示 6 条引用，请核对。"},
+        {"actor":"mini:editor","kind":"claim","at":1797035940000,"text":"正在逐条核对原稿和导出的引用编号。"},
+        {"actor":"mini:editor","kind":"note","at":1797038280000,"text":"已定位到跨段落的脚注，正在补导出测试。"}
+      ]
+    },
+    {
+      "id":"00000000000000000000000000000003", "from":"win:main", "to":"linux:main",
+      "title":"安装示例在空目录中失败", "project":"新版本验收","task":"b1845aad8df02501",
+      "events":[
+        {"actor":"win:main","kind":"ask","at":1797038100000,"text":"请在干净的 Linux 目录里核对安装示例，看看缺少哪一步。"}
+      ]
+    },
+    {
+      "id":"00000000000000000000000000000004", "from":"mini:main", "to":"win:main",
+      "title":"导出预览的页眉错位", "project":"行业周报",
+      "events":[
+        {"actor":"mini:main","kind":"ask","at":1797026400000,"text":"请在窄屏检查周报页眉。"},
+        {"actor":"win:main","kind":"claim","at":1797027300000,"text":"已复现，正在调整换行规则。"},
+        {"actor":"win:main","kind":"submit","at":1797028500000,"text":"标题已允许换行。","evidence":"平板预览没有横向滚动。"},
+        {"actor":"human","kind":"return","at":1797028740000,"text":"请补测 360 像素宽的手机。"},
+        {"actor":"win:main","kind":"submit","at":1797031200000,"text":"调整了小屏左右留白。","evidence":"360、390、820 像素宽均能看到完整标题。"},
+        {"actor":"human","kind":"approve","at":1797032100000,"text":"手机和平板预览都符合预期。"}
+      ]
+    }
+  ]
+}

@@ -11,30 +11,30 @@
 <div id="shade" hidden></div>
 <div id="side">
   <div class="wordmark brand">
-    <span id="cueLogo" class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Cue<b>Up</b></span><button id="closeSide" aria-label="关闭导航"></button>
+    <button id="overview" aria-label="返回全景" title="返回全景"><span id="cueLogo" class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Cue<b>Up</b></span></button><button id="closeSide" aria-label="关闭导航"></button>
   </div>
   <div class="tagline"><span>有想法？让团队一起上</span><span lang="en">Got an idea? Cue your crew.</span></div>
   <button id="quickOpen" aria-keyshortcuts="Meta+k Control+k"><span>快速查找</span><kbd></kbd></button>
-  <nav aria-label="工作台视图">
-    <button id="overview">调度中心</button>
-    <button id="tasks">工作模式<span id="taskUpdates" hidden></span></button>
-    <button id="inbox">工作收件箱<span id="inboxCount"></span></button>
-    <button id="projects">项目</button>
-    <button id="schedules">定时任务</button>
-    <button id="records">执行记录</button>
-    <button id="activity">会话活动</button>
-    <button id="devices">设备管理</button>
-    <button id="showGuide" aria-haspopup="dialog">工作建议</button>
+  <div id="sideHome">
+    <nav id="primaryNav" aria-label="常用入口"></nav>
+    <div id="sideScroll">
+      <div id="cueRail" role="navigation" aria-label="接续对话"></div>
+      <details id="sideTeam" open>
+        <summary>我的设备<span id="fleetCount"></span></summary>
+        <div id="fleet"></div>
+      </details>
+    </div>
+    <button id="cueTools" aria-controls="workspaceNav"></button>
+  </div>
+  <nav id="workspaceNav" aria-label="更多工具" hidden>
+    <button id="toolsBack">返回常用入口</button>
   </nav>
-  <div class="side-title">设备与 Bot<button id="addBot" aria-label="添加 Bot" title="添加 Bot"></button></div>
-  <div id="fleet"></div>
-  <button id="localInfo"></button>
 </div>
 <div id="desktop">
 <header class="topline">
   <button id="toggleSide" aria-label="切换侧边栏" aria-controls="side"></button>
   <button id="returnMap" hidden>返回全景</button>
-  <button id="backTasks" hidden>返回工作模式</button>
+  <button id="backTasks" hidden>返回全部任务</button>
   <strong id="breadcrumb"></strong>
   <div class="segment" id="cueViews" role="group" aria-label="工作台主视图">
     <button id="toMap" aria-controls="panorama">全景</button>
@@ -69,7 +69,7 @@
   <div id="taskDesk" hidden>
     <div class="task-queue">
       <div class="task-list-head"><strong>任务队列</strong><span id="taskCount"></span><select id="taskGroup" aria-label="任务分组方式"></select><button id="hideQueue" aria-label="关闭任务队列"></button></div>
-      <label id="taskFilter"><input id="taskQuery" type="search" placeholder="筛选任务、设备或工作组" aria-label="筛选工作模式任务" autocomplete="off"></label>
+      <label id="taskFilter"><input id="taskQuery" type="search" placeholder="筛选任务、设备或工作组" aria-label="筛选任务、设备或工作组" autocomplete="off"></label>
       <div id="taskTree" aria-label="分组任务"></div>
     </div>
     <div class="task-main">
@@ -93,6 +93,7 @@
         <button id="showMap">协作全景</button>
         <button id="showTable">设备列表</button>
       </div>
+      <button id="openBoard" aria-haspopup="dialog" hidden>留言板</button>
       <div class="filter-bots"><span id="lens"></span><input id="findBot" type="search" aria-label="搜索设备或 Bot" placeholder="搜索设备或 Bot" autocomplete="off"><kbd>/</kbd></div>
       <button id="newBot">添加 Bot</button>
     </div>
@@ -154,15 +155,17 @@
     <aside aria-live="polite" id="detail"></aside>
   </div>
 </main>
-<footer class="wrap"><span>CueUp · 本地只读 · v0.3.0-dev.16</span><span id="date" aria-live="polite"></span></footer>
+<footer class="wrap"><span id="deskVersion">CueUp · 本地只读 · v0.3.0-dev.19</span><span id="date" aria-live="polite"></span></footer>
 <section id="conversation" aria-label="团队对话" hidden>
   <div class="cue-head">
     <button id="cueBack" aria-label="回到刚才的工作"></button>
     <div><strong id="cueTitle"></strong><small id="cueSource"></small></div>
+    <button id="cueToggle" aria-controls="cueContext" aria-expanded="false" hidden></button>
     <button id="cueClear" aria-label="清空当前对话" title="清空当前对话">清空</button>
   </div>
   <div id="cueBackground" role="status" hidden></div>
   <div id="cueStream" role="log" aria-live="polite" aria-relevant="additions"></div>
+  <div id="cueContext" role="region" aria-label="相关工作" hidden></div>
 </section>
 <section id="cueBar" aria-label="常驻对话框">
   <div id="cueBox">
@@ -181,6 +184,7 @@
   </div>
 </section>
 </div>
+<dialog id="board" aria-label="协作留言板"></dialog>
 <dialog id="suggestions" aria-label="工作建议"></dialog>
 <dialog id="panel" aria-labelledby="panelTitle"></dialog>
 <dialog id="workTools" aria-labelledby="toolTitle"></dialog>

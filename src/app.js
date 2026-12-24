@@ -4,9 +4,13 @@
   const { display, scheduleNames, scheduleRows, scheduleSummary, summary, filter, state, source, check, channels, signals, activityRows } = window.Desk
   const data = JSON.parse($('data').textContent)
   const live = data.live === true && location.protocol === 'http:'
+  if(live){
+    const mode=$('deskVersion')
+    mode.textContent=mode.textContent.replace('本地只读','管理机 · 本地协作')
+  }
   $('pick').hidden = live
   let snapshot = display(data.snapshot)
-  let guide=null,diagnostics=new Map(), sending=false, candidates=[]
+  let guide=null,diagnostics=new Map(), sending=false, candidates=[],boardVersion
   let expanded='', planning=false, computeFilter='', agentFilter=''
   const roles={coordinator:'总调度',worker:'工作机',observer:'仅观察',service:'只读服务'}
   const computeLabels={cloud:'云端',lan:'局域网算力',unknown:'算力未标注'}
@@ -485,7 +489,7 @@
     const foot=node('div','detailFoot')
     foot.append(node('small','','采集于 '+time(j.asOf)+(live?' · 刷新只检查状态，不重跑任务。':'')),
       actions(j.device,[j.title,j.deviceName+' · '+origin,reason,'上次执行 '+when,'下次计划 '+next,'采集于 '+time(j.asOf),advice],true))
-    foot.append(action('在工作模式打开',()=>bench.schedule(j)),action('在对话中排查',()=>bench.discuss(j)))
+    foot.append(action('在全部任务中查看',()=>bench.schedule(j)),action('在对话中排查',()=>bench.discuss(j)))
     detail.append(reasonBlock,nextBlock,foot)
     return detail
   }
@@ -1101,7 +1105,7 @@
       }
       el.append(box)
     }
-    el.append(action('在工作模式打开',()=>bench.task(r)))
+    el.append(action('在全部任务中查看',()=>bench.task(r)))
     if(monitor){
       monitorDetails(el,r,d)
       if(m){
@@ -1147,7 +1151,7 @@
       resetFilters()
     },
     live, node, icon, exact, hm, moment, cadence, markChecked, versionText, currentWork, expired, pending,
-    getData:()=>({snapshot,example,tab,selected,expanded,candidates,guide,checks:diagnostics,checked,ready:!live||!!signature,now:clock(snapshot)}),
+    getData:()=>({snapshot,example,tab,selected,expanded,candidates,guide,boardVersion,demoBoard:example&&!live?data.demoBoard:null,checks:diagnostics,checked,ready:!live||!!signature,now:clock(snapshot)}),
     render:()=>render(), device:inspectDevice, schedules:showSchedules, work:showWork, records:showRecords,
     tasks:()=>{tab='tasks';render()},refresh:id=>requestLive(id),advise:()=>{tab='overview';planning=true;render();$('routing').scrollIntoView({block:'nearest'})}
   })
@@ -1165,7 +1169,7 @@
     if (project!=='' && !db.runs.some(r=>r.project===project)) project=''
     const runs=filter(db,'',project), queue=workQueue(runs,checked)
     const stats = summary(db,runs), hardware = tab==='devices'
-    for(const id of views)$(id).setAttribute('aria-pressed',String(tab===id))
+    for(const id of views)if(id!=='overview')$(id).setAttribute('aria-pressed',String(tab===id))
     const path=tab==='projects'&&workView==='attention'?'attention':tab==='schedules'&&handoffOpen?'migration':tab==='schedules'&&$('condition').value==='error'?'failures':tab
     if(live && (location.hash || tab!=='overview') && location.hash!=='#'+path)history.replaceState(history.state,'','#'+path)
     $('refresh').hidden=!live
@@ -1306,6 +1310,7 @@
         diagnostics=new Map(result.checks.map(info=>[info.id,info]))
         candidates=result.candidates??[]
         guide=result.guide||null
+        boardVersion=result.boardVersion
         snapshot=db
         signature=next
         sending=false
@@ -1332,7 +1337,8 @@
   if(live){
     window.addEventListener('hashchange',()=>{
       const target=location.hash.slice(1)
-      if(target==='attention')showWork('attention')
+      if(target==='board'&&!document.querySelector('dialog[open]'))$('openBoard').click()
+      else if(target==='attention')showWork('attention')
       else if(target==='migration')showSchedules('','','','',true)
       else if(target==='failures')showSchedules('error')
       else if(views.includes(target))$(target).click()
@@ -1386,4 +1392,5 @@
     } finally {event.target.value=''}
   }
   render()
+  if(location.hash==='#board'&&!$('openBoard').hidden)$('openBoard').click()
 })()

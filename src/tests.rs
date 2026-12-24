@@ -38,6 +38,14 @@ fn snapshot_report_and_brief_agree() {
     assert_eq!(seed["snapshot"], serde_json::to_value(db).unwrap());
     assert_eq!(seed["live"], false);
     assert_eq!(seed["example"], true);
+    assert_eq!(seed["demoBoard"]["threads"].as_array().unwrap().len(), 4);
+    let fixture = seed["demoBoard"]["threads"][0]["title"].as_str().unwrap();
+    for page in [
+        report::offline(Some(include_bytes!("../examples/demo.json"))).unwrap(),
+        report::page(&sample(), true, false, false),
+    ] {
+        assert!(!page.contains(fixture));
+    }
 }
 #[test]
 fn imported_reports_and_probes_are_closed_schemas() {
