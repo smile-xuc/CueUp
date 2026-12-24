@@ -10,7 +10,7 @@
       {id:'projects',title:'项目进展',sub:'按项目查看交付和异常',aliases:['项目','监测']},
       {id:'schedules',title:'定时任务',sub:'下次运行时间和上次结果',aliases:['计划','排期','定时计划']},
       {id:'records',title:'执行记录',sub:'按时间追查失败和中断',aliases:['运行记录','历史','日志']},
-      {id:'sideBoard',title:'协作留言板',sub:'看谁在帮谁，复核修复结果',icon:'activity',aliases:['留言板','协作关系网','协作关系']}
+      {id:'sideBoard',title:'协作留言板',sub:'看待办、进展和复核结果',icon:'activity',aliases:['留言板','协作关系网','协作关系']}
     ]},
     {title:'设备与助手',items:[
       {id:'devices',title:'设备管理',sub:'检查连接和助手状态',aliases:['设备概览','设备状态']},
