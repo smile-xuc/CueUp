@@ -43,3 +43,19 @@ test('留言仅接受短摘要，屏蔽明显的地址、凭据标记和控制�
     assert.equal(board.clean(bad),false)
   }
 })
+
+test('自动检查暂停时提醒用户，区分候选与生产恢复，人工验收后清除提醒',()=>{
+  const t=structuredClone(threads[0])
+  t.automation={stage:'tested'}
+  assert.equal(board.stateName(t),'候选待验收')
+  t.automation.stage='recovered'
+  assert.equal(board.stateName(t),'恢复待验收')
+  assert.equal(board.attention(t),true)
+  t.events.push({actor:'human',kind:'approve'})
+  assert.equal(board.attention(t),false)
+  const blocked={...threads[1],automation:{stage:'hold'}}
+  assert.equal(board.stateName(blocked),'需确认')
+  assert.ok(board.attention(blocked))
+  assert.deepEqual(board.select([blocked],{filter:'review'}),[])
+  assert.equal(board.attention({...blocked,automation:{stage:'working'}}),false)
+})

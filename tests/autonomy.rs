@@ -1,0 +1,147 @@
+//! Exercise the real CLI with a synthetic home, without serving or contacting workers.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+use uuid::Uuid;
+
+struct Home(PathBuf);
+impl Home {
+    fn new() -> Self {
+        let home = Self(std::env::temp_dir().join(Uuid::new_v4().to_string()));
+        fs::DirBuilder::new().mode(0o700).create(&home.0).unwrap();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(home.root().join("guide"))
+            .unwrap();
+        home.inventory("demo-lab");
+        home
+    }
+    fn root(&self) -> PathBuf {
+        self.0.join(".local/share/CueUp")
+    }
+    fn inventory(&self, alias: &str) {
+        fs::write(
+            self.root().join("devices.json"),
+            json!([
+                {"id":"desk","name":"Desk","profile":"local"},
+                {"id":"lab","name":"Lab","alias":alias,"profile":"hermes","dispatch":true},
+                {"id":"qa","name":"QA","profile":"openclaw","alias":"demo-qa"},
+                {"id":"portable","name":"Portable","profile":"linux","alias":"demo-portable"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+    }
+    fn run(&self, args: &[&str], input: Option<Value>) -> Option<Value> {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_cueup"))
+            .env_clear()
+            .env("HOME", &self.0)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        if let Some(v) = input {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(v.to_string().as_bytes())
+                .unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        output
+            .status
+            .success()
+            .then(|| serde_json::from_slice(&output.stdout).unwrap())
+    }
+    fn autonomy(&self, args: &[&str]) -> Option<Value> {
+        self.run(&[&["autonomy"][..], args].concat(), None)
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+#[test]
+fn explicit_limited_enrollment_is_private_revocable_and_bound_to_inventory() {
+    let home = Home::new();
+    assert_eq!(home.autonomy(&["status"]).unwrap()["enabled"], false);
+    for args in [
+        &["on", "lab", "portable"][..],
+        &["on", "lab", "--confirm"],
+        &["on", "lab", "desk", "--confirm"],
+        &["on", "lab", "lab", "--confirm"],
+        &["on", "lab", "qa", "--confirm"],
+    ] {
+        assert!(home.autonomy(args).is_none());
+    }
+    let enabled = home
+        .autonomy(&["on", "lab", "portable", "--confirm"])
+        .unwrap();
+    assert_eq!(enabled["workers"].as_array().unwrap().len(), 2);
+    assert_eq!(enabled["remaining"], enabled["limit"]);
+    assert_eq!(enabled["fault"], false);
+    assert_eq!(
+        fs::metadata(home.root().join("guide/cooperation.json"))
+            .unwrap()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let view = home.run(&["board", "list"], None).unwrap();
+    assert_eq!(view["autonomy"], enabled);
+    assert!(!view.to_string().contains("demo-lab"));
+    assert!(view["autonomy"].get("grant").is_none());
+    home.inventory("demo-change");
+    let changed = home.autonomy(&["status"]).unwrap();
+    assert_eq!(changed["fault"], true);
+    assert_eq!(changed["workers"].as_array().unwrap().len(), 1);
+    assert_eq!(home.autonomy(&["off"]).unwrap()["enabled"], false);
+    assert_eq!(home.autonomy(&["status"]).unwrap()["workers"], json!([]));
+}
+
+#[test]
+fn one_physical_host_cannot_verify_itself() {
+    let home = Home::new();
+    let mut policy = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(home.root().join("guide/policy.json"))
+        .unwrap();
+    policy
+        .write_all(br#"{"workers":{"portable":{"host":"lab"}}}"#)
+        .unwrap();
+    assert!(
+        home.autonomy(&["on", "lab", "portable", "--confirm"])
+            .is_none()
+    );
+    assert_eq!(home.autonomy(&["status"]).unwrap()["enabled"], false);
+}
+
+#[test]
+fn a_manual_message_cannot_create_or_retest_an_automatic_case() {
+    let home = Home::new();
+    home.autonomy(&["on", "lab", "portable", "--confirm"])
+        .unwrap();
+    let args = ["board", "ask", "lab:main", "portable:main"];
+    let mut question = json!({"title":"Check","project":"Demo","text":"Inspect status"});
+    let receipt = home.run(&args, Some(question.clone())).unwrap();
+    question["automation"] = json!({"stage":"working"});
+    assert!(home.run(&args, Some(question)).is_none());
+    let id = receipt["id"].as_str().unwrap();
+    assert!(home.autonomy(&["retest", id, "1", "--confirm"]).is_none());
+    let view = home.run(&["board", "list"], None).unwrap();
+    assert_eq!(view["threads"].as_array().unwrap().len(), 1);
+    assert!(view["threads"][0].get("automation").is_none());
+    assert_eq!(view["autonomy"]["remaining"], view["autonomy"]["limit"]);
+}

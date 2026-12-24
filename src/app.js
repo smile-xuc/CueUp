@@ -3,6 +3,7 @@
   const $ = id => document.getElementById(id)
   const { display, scheduleNames, scheduleRows, scheduleSummary, summary, filter, state, source, check, channels, signals, activityRows } = window.Desk
   const data = JSON.parse($('data').textContent)
+  const openBoardOnLoad=location.hash==='#board'
   const live = data.live === true && location.protocol === 'http:'
   if(live){
     const mode=$('deskVersion')
@@ -1392,5 +1393,5 @@
     } finally {event.target.value=''}
   }
   render()
-  if(location.hash==='#board'&&!$('openBoard').hidden)$('openBoard').click()
+  if(openBoardOnLoad&&!$('openBoard').hidden)$('openBoard').click()
 })()

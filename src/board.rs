@@ -1,4 +1,5 @@
-//! A local mailbox for trusted coordinator adapters. No transport or execution.
+//! Local mailbox. Only the separately enrolled worker loop may create automatic cases.
+pub(crate) mod autonomy;
 use crate::{config, journal, model, sessions, spaces, store};
 use anyhow::{Result, bail, ensure};
 use regex::Regex;
@@ -84,6 +85,8 @@ pub enum Human {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Thread {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    automation: Option<autonomy::Case>,
     id: String,
     project: String,
     title: String,
@@ -137,6 +140,9 @@ impl Thread {
                 && address(&self.to)
                 && self.from != self.to
         );
+        if let Some(c) = &self.automation {
+            c.validate(self)?;
+        }
         let mut phase = None;
         for event in &self.events {
             use Kind::*;
@@ -194,6 +200,7 @@ fn ask(
     req: Request,
 ) -> Result<Value> {
     let t = Thread {
+        automation: None,
         id: Uuid::new_v4().simple().to_string(),
         project: req.project,
         title: req.title,
@@ -227,6 +234,7 @@ fn post(
         .iter_mut()
         .find(|t| t.id == id)
         .ok_or_else(|| anyhow::anyhow!("missing"))?;
+    ensure!(t.automation.is_none() || actor == HUMAN);
     ensure!(t.visible(keys) && revision > 0 && revision == t.events.len());
     t.events.push(Event {
         actor: actor.into(),
@@ -292,7 +300,19 @@ fn apply(board: &mut Board, keys: &HashSet<String>, action: Human) -> Result<Val
 
 // Only a change hint goes through the high-frequency device poll.
 pub fn modified() -> Option<String> {
-    let file = config::directory().ok()?.join("guide").join(FILE);
+    let board = changed(FILE);
+    let pilot = changed(autonomy::STATE);
+    if board.is_none() && pilot.is_none() {
+        return None;
+    }
+    Some(format!(
+        "{}:{}",
+        board.unwrap_or_default(),
+        pilot.unwrap_or_default()
+    ))
+}
+fn changed(name: &str) -> Option<String> {
+    let file = config::directory().ok()?.join("guide").join(name);
     let meta = file.symlink_metadata().ok()?;
     let time = meta
         .modified()
@@ -307,7 +327,11 @@ pub fn view() -> Result<Value> {
     threads.retain(|t| t.visible(&keys));
     let mut agents: Vec<_> = keys.into_iter().collect();
     agents.sort();
-    Ok(json!({"agents":agents,"threads":threads}))
+    let patches: std::collections::BTreeMap<_, _> = threads
+        .iter()
+        .filter_map(|t| Some((t.id.as_str(), t.automation.as_ref()?.artifact()?)))
+        .collect();
+    Ok(json!({"agents":agents,"threads":threads,"autonomy":autonomy::status(),"patches":patches}))
 }
 pub fn execute(args: &[&str]) -> Result<Value> {
     let keys = members(&config::load()?);
@@ -335,6 +359,7 @@ pub fn execute(args: &[&str]) -> Result<Value> {
 // Every relay has exactly one explicit recipient, thread revision and authorization.
 // Expose a small preview, never send a raw session or replay a reply as a command.
 fn prompt(t: &Thread, actor: &str, revision: usize) -> Result<String> {
+    ensure!(t.automation.is_none());
     ensure!(actor != HUMAN && (actor == t.from || actor == t.to) && t.events.len() == revision);
     let phase = t
         .events

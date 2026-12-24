@@ -90,6 +90,8 @@ impl Request {
 }
 #[derive(Serialize, Deserialize, Debug)]
 struct Entry {
+    #[serde(default)]
+    exclusive: bool,
     request: Request,
     generation: u64,
     host: String,
@@ -126,6 +128,12 @@ impl Ledger {
             .values()
             .filter(|e| matches!(e.phase.as_str(), "held" | "unknown" | "review"))
     }
+    pub(crate) fn idle_host(&self, policy: &Policy, device: &str) -> bool {
+        let host = policy.host(device);
+        !self
+            .pending()
+            .any(|e| e.host == host || policy.host(&e.request.device) == host)
+    }
     pub fn capacity(&self, policy: &Policy, device: &str, kind: &str, memory: u64) -> Result<()> {
         let id = uuid::Uuid::new_v4().simple().to_string();
         self.check(policy, &Request::new(device, kind, &id, memory))
@@ -152,7 +160,10 @@ impl Ledger {
             if e.host != host && policy.host(&r.device) != host {
                 continue;
             }
-            ensure!(r.resource != "device" && req.resource != "device", "device");
+            ensure!(
+                !e.exclusive && r.resource != "device" && req.resource != "device",
+                "device"
+            );
             slots += 1;
             memory = memory.checked_add(r.memory).context("capacity")?;
             ensure!(
@@ -178,6 +189,7 @@ impl Ledger {
             self.entries.insert(
                 r.action.clone(),
                 Entry {
+                    exclusive: false,
                     request: r.clone(),
                     host: policy.host(&r.device).into(),
                     generation: n,
@@ -280,6 +292,26 @@ pub fn inspect(args: &[&str]) -> Result<Value> {
         }
         _ => bail!("arguments"),
     }
+}
+// A cooperative turn also excludes ordinary CueUp dispatch on the same host.
+// This internal admission path cannot be selected with --resource.
+pub(crate) fn autonomous(device: &str, action: &str) -> Result<Lease> {
+    let policy = Policy::get()?;
+    store::edit(LEDGER, |l: &mut Ledger| {
+        ensure!(l.idle_host(&policy, device), "host busy");
+        let lease = l
+            .reserve(
+                &policy,
+                &[Request::new(device, "agent", action, 512)],
+                now(),
+            )?
+            .remove(0);
+        l.entries
+            .get_mut(action)
+            .context("missing lease")?
+            .exclusive = true;
+        Ok(lease)
+    })
 }
 pub async fn acquire(requests: &[Request]) -> Result<Vec<Lease>> {
     let rows = config::load()?;
@@ -462,6 +494,23 @@ mod tests {
             assert!(log.check(&p, b).is_err());
             assert!(log.check(&p, &request(3, "independent", "agent")).is_ok());
         }
+    }
+    #[test]
+    fn autonomous_turn_skips_busy_hosts_and_prevents_overlapping_direct_work() {
+        let p = policy();
+        let mut l = Ledger::default();
+        let req = request(14, "guest", "agent");
+        let lease = l
+            .reserve(&p, std::slice::from_ref(&req), 1)
+            .unwrap()
+            .remove(0);
+        assert!(!l.idle_host(&p, "lab"));
+        assert!(l.idle_host(&p, "independent"));
+        assert!(l.check(&p, &request(15, "lab", "agent")).is_ok());
+        l.entries.get_mut(&req.action).unwrap().exclusive = true;
+        assert!(l.check(&p, &request(15, "lab", "agent")).is_err());
+        l.transition(&lease, "reply", 5).unwrap();
+        assert!(l.idle_host(&p, "lab"));
     }
     #[test]
     fn stale_writer_cannot_reopen_or_release_after_recovery() {

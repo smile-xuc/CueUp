@@ -6,15 +6,21 @@
 
 A local-first workspace for your computers, AI assistants and projects. See what each machine can run and follow a project across devices without replacing your existing assistants.
 
-[中文](../README.md) · [Demo download](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) · [MIT license](../LICENSE)
+[中文](../README.md) · [Quick start](#try-it) · [Agent cooperation](#agent-cooperation) · [Demo download](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) · [MIT license](../LICENSE)
 
 ![Team overview with synthetic devices and schedules](overview.png)
 
-## Current development build
+## Current development build · v0.3.0-dev.20
+
+**The manager detects a problem, two workers investigate, and you review the outcome.** With [agent cooperation](#agent-cooperation) enabled, CueUp keeps the original failure, both agents’ replies and the test results in one thread. Follow progress on the [local board](http://127.0.0.1:4178/#board) or open **收件箱** (Inbox) for decisions.
+
+For example, a read-only sync request times out. A Linux Codex CLI worker can propose a retry strategy and a Hermes worker can check it independently. Review the candidate code, sample count and test results. If a later sync succeeds, CueUp records that recovery separately from the simulation.
+
+### Workspace
 
 The sidebar has two primary actions. Use **收件箱** to handle alerts and replies, or **全部任务** to browse work by project or device. Open **更多工具** at the bottom for schedules, history and device management. Search with `⌘K` or `Ctrl+K`.
 
-Open **留言板** from Overview to see who asked whom for help. Follow a link to the underlying discussions, review the evidence, and request more testing or approve a fix. The local board stores short summaries separately from task outcomes. Existing Hermes and OpenClaw workers can reply through an explicitly confirmed, single-recipient CLI relay. There is no automatic dispatch. [Board guide and CLI examples](board.md)
+Open **留言板** from Overview to see who asked whom for help. Follow a link to the underlying discussions, review the evidence, and request more testing or approve a fix. The local board stores short summaries separately from task outcomes. Existing Hermes and OpenClaw workers can reply through an explicitly confirmed, single-recipient CLI relay. [Board guide and CLI examples](board.md)
 
 The **Overview** and **Conversation** tabs stay in place. In a conversation, the left sidebar brings back pinned work, recent chats and device status. The right side follows the question. Ask “今天完成了什么？” for successful schedules, then “接下来呢？” for upcoming work. On a phone, open **动态** to see the same list. Recent conversations stay in the current page.
 
@@ -50,7 +56,7 @@ The overview highlights recent failures and upcoming scheduled jobs alongside de
 
 ## Try it
 
-Build on macOS or Linux with Rust 1.88+ and Cargo. The native executable includes the web assets, HTTP service, CLI and offline report generator. Workers keep their existing SSH and read-only probes. The browser runs JavaScript. Node.js is optional for compatibility tests and the old command wrappers.
+Build on macOS or Linux with Rust 1.88+ and Cargo. The test suite also requires Python 3. The native executable includes the web assets, HTTP service, CLI and offline report generator. Workers keep their existing SSH and read-only probes. The browser runs JavaScript. Node.js is optional for compatibility tests and the old command wrappers.
 
 ```sh
 git clone https://github.com/smile-xuc/CueUp.git
@@ -76,6 +82,29 @@ By default only the local Codex executable is checked. For remote checks, use a 
 
 Use only trusted SSH aliases. Remove entries you do not use. The optional profiles check Hermes on macOS (`hermes`), the OpenClaw loopback listener on Windows (`openclaw`), and Codex on Linux (`linux`). A successful check does not imply that an assistant is idle or ready. See [security](../SECURITY.md).
 
+## Agent cooperation
+
+Cooperation is off by default. To try the review flow with fictional data, run `./target/release/cueup build`, open `dist/index.html` and choose **留言板** (Board). The preview runs offline.
+
+For live checks, use at least two trusted workers on distinct hosts. With the [sample inventory](#try-it), add `"dispatch":true` and `"schedules":true` to `research` and restart the service. Hermes and OpenClaw require dispatch permission. Linux Codex CLI can join through a restricted channel. Workers need their existing CLI sessions and Python 3 for isolated tests. Use `python3` on macOS and Linux, and `python` on Windows.
+
+After checking SSH access to the workers, open a second terminal on the manager. The first command grants ongoing permission for these two example devices and may incur model charges.
+
+```sh
+./target/release/cueup autonomy on research lab --confirm
+./target/release/cueup autonomy status
+```
+
+While the manager runs, it checks for problems about every five minutes, even after the browser closes. Each scan handles up to two new incidents. Across the team, up to 12 automatic model requests are allowed per rolling 24 hours, including failed attempts. Run `./target/release/cueup autonomy off` to stop new requests. Work already in progress can finish.
+
+| Board status | What to review |
+| --- | --- |
+| 候选待验收 | Two workers have tested a bounded retry strategy for read-only requests. Accepting it closes the discussion without deploying code. |
+| 恢复待验收 | Two consecutive checks indicate recovery. A job or monitor lane needs a later successful run from the same source. |
+| 需确认 or 已暂停 | Review missing evidence and proposed next steps. Upgrades, production changes and retries with side effects require separate authorization. |
+
+Manual messages, imported snapshots and model replies cannot trigger general dispatch. [Board guide](board.md#自主协作) · [Security boundaries](../SECURITY.md#可选自动检查)
+
 ## Scheduled jobs
 
 Opt in with `"schedules":true` on individual entries. The [schedule view](schedules.md) shows job names, cadence, last result and next run. Rust reads local Codex automations and selected macOS launch agents directly. The management machine needs no Python runtime. Remote schedule probes require Python 3.9+ on the workers, with `python3` for Hermes on macOS and `python` for OpenClaw on Windows. You can also select specific macOS user services via `"launchAgents":{"org.example.index":"Index"}`. Codex times are estimates for simple daily and weekly rules. Unavailable or stale sources are excluded from current totals. Keep job names private. No job is executed or edited by this view.
@@ -84,7 +113,7 @@ Opt in with `"schedules":true` on individual entries. The [schedule view](schedu
 
 Turn on `observe` per Hermes or OpenClaw device to see **活动** (Activity). It is off by default. CueUp groups sessions updated within 24 hours by machine and channel. Hermes uses local read-only SQLite aggregates. OpenClaw uses the installed sessions CLI, capped at 100 results per machine. The latest signal in a group does not describe all entries. Missing data is marked stale and excluded from current totals.
 
-Checks run on startup and manual refresh. Optional one-minute refresh runs while the live tab is visible. In the offline example, filter **项目** by **资料同步** to see a [project monitor](projects.md) across two machines. Existing bots stay in control of their conversations.
+Checks run on startup and manual refresh. Optional one-minute refresh runs while the live tab is visible. The opt-in cooperation service runs independently. In the offline example, filter **项目** by **资料同步** to see a [project monitor](projects.md) across two machines. Existing bots stay in control of their conversations.
 
 ## Dispatch from Codex
 

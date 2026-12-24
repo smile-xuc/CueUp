@@ -37,7 +37,7 @@ fn input(limit: u64) -> Result<Vec<u8>> {
     ensure!(data.len() as u64 <= limit);
     Ok(data)
 }
-const USAGE: &str = "cueup serve [--chat [--key-stdin]] | brief | board relay <actor> <id> <revision> [--confirm] | board list | board inbox <device:bot> | board ask <from> <to> < issue.json | board post <actor> <id> <revision> < update.json | advise [devices|agent|mac|linux|windows|vm|models] | nearby | pair <id> <profile> <alias> <name> --confirm | pair remove <id> --confirm | ledger [resolve <generation> verified|stopped --confirm] | assess <device> <model> <task> --confirm | infer <device> <model> <task> --action <id> [--version <digest> --confirm] | route [--compute lan|cloud] [--runtime hermes|openclaw] | plugin daily-summary | status | refresh | check <id> | plan <id> [--bot <id>] [--project <name>] | send <id> [--bot <id>] [--project <name>] --confirm < task.txt | run <device:bot>... [--project <name>] [--for <task>] [--detach] [--confirm] | resume|branch <receipt> [--detach] [--confirm] | follow <batch> | telegram <device> [--project <name>] < event.json | space <key> <terminal|browser|files|outputs|list|init> | report [--stdin] | build";
+const USAGE: &str = "cueup serve [--chat [--key-stdin]] | autonomy status|off|on <device>... --confirm|retest <id> <revision> --confirm | brief | board relay <actor> <id> <revision> [--confirm] | board list | board inbox <device:bot> | board ask <from> <to> < issue.json | board post <actor> <id> <revision> < update.json | advise [devices|agent|mac|linux|windows|vm|models] | nearby | pair <id> <profile> <alias> <name> --confirm | pair remove <id> --confirm | ledger [resolve <generation> verified|stopped --confirm] | assess <device> <model> <task> --confirm | infer <device> <model> <task> --action <id> [--version <digest> --confirm] | route [--compute lan|cloud] [--runtime hermes|openclaw] | plugin daily-summary | status | refresh | check <id> | plan <id> [--bot <id>] [--project <name>] | send <id> [--bot <id>] [--project <name>] --confirm < task.txt | run <device:bot>... [--project <name>] [--for <task>] [--detach] [--confirm] | resume|branch <receipt> [--detach] [--confirm] | follow <batch> | telegram <device> [--project <name>] < event.json | space <key> <terminal|browser|files|outputs|list|init> | report [--stdin] | build";
 async fn run(args: &[&str], projects: &'static [Project]) -> Result<()> {
     let result = match args {
         ["serve"] | ["serve", "--chat"] | ["serve", "--chat", "--key-stdin"] => {
@@ -46,8 +46,10 @@ async fn run(args: &[&str], projects: &'static [Project]) -> Result<()> {
             } else {
                 None
             };
-            let scans = refresh::Refresh::new(config::load()?, projects)?;
+            let rows = config::load()?;
+            let scans = refresh::Refresh::new(rows.clone(), projects)?;
             let listener = TcpListener::bind(http::ADDRESS).await?;
+            tokio::spawn(board::autonomy::watch(scans.clone(), rows));
             return http::serve(listener, scans, chat).await;
         }
         ["route", opts @ ..] => routing::route(opts).await?,
@@ -60,6 +62,10 @@ async fn run(args: &[&str], projects: &'static [Project]) -> Result<()> {
         ["nearby"] => nearby::discover().await,
         ["pair", opts @ ..] => nearby::pair(opts).await?,
         ["ledger", opts @ ..] => guard::inspect(opts)?,
+        ["autonomy", "retest", id, revision, "--confirm"] => {
+            board::autonomy::retest(id, revision.parse()?, projects).await?
+        }
+        ["autonomy", opts @ ..] => board::autonomy::configure(opts)?,
         ["board", "relay", opts @ ..] => board::relay(opts).await?,
         ["board", opts @ ..] => board::execute(opts)?,
         ["assess" | "infer", ..] => inference::execute(args).await?,

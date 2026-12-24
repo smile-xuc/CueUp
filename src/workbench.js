@@ -213,8 +213,8 @@
     $('inboxCount').hidden=!queue.length
     $('inbox').setAttribute('aria-label',queue.length?'收件箱，'+queue.length+' 项':'收件箱')
   }
-  const queueItems=()=>tasks.buckets().all.map(t=>({title:t.title,sub:[t.d.name,t.bot,t.label].filter(Boolean).join(' · '),
-    bad:t.status==='attention',action:()=>tasks.open(t.id)}))
+  const queueItems=()=>[...board.reviewItems(),...tasks.buckets().all.map(t=>({title:t.title,sub:[t.d.name,t.bot,t.label].filter(Boolean).join(' · '),
+    bad:t.status==='attention',action:()=>tasks.open(t.id)}))]
   function renderSummary(){
     const stats=$('mapStats')
     stats.replaceChildren()
@@ -585,16 +585,19 @@
   function showInbox(){
     drawer=showInbox
     const buckets=tasks.buckets()
+    const review=board.reviewItems()
     const body=panel('工作收件箱','inbox')
     const filters=node('div','inbox-filters')
     for(const [key,name] of Object.entries({all:'全部',unread:'未读',need:'需回应',later:'暂缓'})){
-      const tab=button(name+' '+buckets[key].length,'',()=>{inboxFilter=key;showInbox()})
+      const tab=button(name+' '+(buckets[key].length+(['all','need'].includes(key)?review.length:0)),'',()=>{inboxFilter=key;showInbox()})
       tab.setAttribute('aria-pressed',String(inboxFilter===key))
       filters.append(tab)
     }
     body.append(filters)
     const rows=buckets[inboxFilter]
-    if(!rows.length)body.append(node('p','empty-msg',inboxFilter==='later'?'没有暂缓的提醒。':'这里暂时没有工作。'))
+    const showReview=review.length&&['all','need'].includes(inboxFilter)
+    if(showReview)for(const item of review)body.append(rowLink(item.title,item.sub,item.action))
+    if(!rows.length&&!showReview)body.append(node('p','empty-msg',inboxFilter==='later'?'没有暂缓的提醒。':'这里暂时没有工作。'))
     for(const t of rows){
       const r=tasks.notice(t)
       const box=node('div','inbox-row')

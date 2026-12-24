@@ -122,3 +122,10 @@
  .board-proof{padding:8px 12px}
  .board-reply{padding:10px 13px;gap:4px}
 }
+.board-pilot,.board-code{background:var(--mint);border-radius:12px;padding:10px 12px;margin-bottom:15px;color:var(--green);font-size:13px}
+.board-pilot summary,.board-code summary{cursor:pointer;line-height:1.65}
+.board-pilot summary small{margin-left:8px;font-size:11px;color:var(--weak)}
+.board-peer{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:6px 8px}
+.board-pilot .board-hint,.board-code .board-hint{margin:8px 0 3px}
+.board-code{margin:12px 0}
+.board-code pre{white-space:pre;overflow:auto;font-size:12px;line-height:1.55;padding:10px;background:white;border-radius:6px}
