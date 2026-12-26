@@ -86,6 +86,8 @@ pub enum Human {
 #[serde(deny_unknown_fields)]
 struct Thread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    article: Option<autonomy::research::Article>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     automation: Option<autonomy::Case>,
     id: String,
     project: String,
@@ -143,6 +145,9 @@ impl Thread {
         if let Some(c) = &self.automation {
             c.validate(self)?;
         }
+        if let Some(a) = &self.article {
+            a.validate(self)?;
+        }
         let mut phase = None;
         for event in &self.events {
             use Kind::*;
@@ -168,7 +173,15 @@ impl Thread {
                 {
                     phase
                 }
-                (Some(Claim), Submit) if assigned => Submit,
+                (Some(Claim), Submit)
+                    if assigned
+                        || self
+                            .article
+                            .as_ref()
+                            .is_some_and(|a| a.reviewer == event.actor) =>
+                {
+                    Submit
+                }
                 (Some(Submit), Return) if human => Claim,
                 (Some(Submit), Approve) if human => Approve,
                 _ => bail!("invalid transition"),
@@ -178,7 +191,11 @@ impl Thread {
         Ok(())
     }
     fn visible(&self, keys: &HashSet<String>) -> bool {
-        keys.contains(&self.to) && (self.from == HUMAN || keys.contains(&self.from))
+        self.article
+            .as_ref()
+            .is_none_or(|a| keys.contains(&a.reviewer))
+            && keys.contains(&self.to)
+            && (self.from == HUMAN || keys.contains(&self.from))
     }
 }
 
@@ -200,6 +217,7 @@ fn ask(
     req: Request,
 ) -> Result<Value> {
     let t = Thread {
+        article: None,
         automation: None,
         id: Uuid::new_v4().simple().to_string(),
         project: req.project,
@@ -235,6 +253,7 @@ fn post(
         .find(|t| t.id == id)
         .ok_or_else(|| anyhow::anyhow!("missing"))?;
     ensure!(t.automation.is_none() || actor == HUMAN);
+    ensure!(t.article.is_none() || (actor == HUMAN && post.kind == Kind::Approve));
     ensure!(t.visible(keys) && revision > 0 && revision == t.events.len());
     t.events.push(Event {
         actor: actor.into(),
@@ -302,11 +321,13 @@ fn apply(board: &mut Board, keys: &HashSet<String>, action: Human) -> Result<Val
 pub fn modified() -> Option<String> {
     let board = changed(FILE);
     let pilot = changed(autonomy::STATE);
-    if board.is_none() && pilot.is_none() {
+    let research = changed(autonomy::research::STATE_FILE);
+    if board.is_none() && pilot.is_none() && research.is_none() {
         return None;
     }
     Some(format!(
-        "{}:{}",
+        "{}:{}:{}",
+        research.unwrap_or_default(),
         board.unwrap_or_default(),
         pilot.unwrap_or_default()
     ))
@@ -331,7 +352,9 @@ pub fn view() -> Result<Value> {
         .iter()
         .filter_map(|t| Some((t.id.as_str(), t.automation.as_ref()?.artifact()?)))
         .collect();
-    Ok(json!({"agents":agents,"threads":threads,"autonomy":autonomy::status(),"patches":patches}))
+    Ok(
+        json!({"agents":agents,"threads":threads,"research":autonomy::research::status(),"autonomy":autonomy::status(),"patches":patches}),
+    )
 }
 pub fn execute(args: &[&str]) -> Result<Value> {
     let keys = members(&config::load()?);
@@ -339,7 +362,12 @@ pub fn execute(args: &[&str]) -> Result<Value> {
         ["list"] => view(),
         ["inbox", actor] if keys.contains(*actor) => {
             let mut items = read()?;
-            items.retain(|t| t.visible(&keys) && (t.from == *actor || t.to == *actor));
+            items.retain(|t| {
+                t.visible(&keys)
+                    && (t.from == *actor
+                        || t.to == *actor
+                        || t.article.as_ref().is_some_and(|a| a.reviewer == *actor))
+            });
             items.sort_by_key(|t| std::cmp::Reverse(t.events.last().unwrap().at));
             Ok(json!({"threads":items}))
         }
@@ -359,7 +387,7 @@ pub fn execute(args: &[&str]) -> Result<Value> {
 // Every relay has exactly one explicit recipient, thread revision and authorization.
 // Expose a small preview, never send a raw session or replay a reply as a command.
 fn prompt(t: &Thread, actor: &str, revision: usize) -> Result<String> {
-    ensure!(t.automation.is_none());
+    ensure!(t.automation.is_none() && t.article.is_none());
     ensure!(actor != HUMAN && (actor == t.from || actor == t.to) && t.events.len() == revision);
     let phase = t
         .events

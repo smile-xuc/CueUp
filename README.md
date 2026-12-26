@@ -6,11 +6,13 @@ Got an idea? Cue your crew.
 
 CueUp 是一个本地优先的个人多机 AI 工作台。在协作全景中，从本机主网关找到局域网设备，再选择这台设备上的一个或多个 Bot。管理机负责观察、调度与验收，执行工作优先交给局域网里的助手。手机仍可通过 Telegram 单独找它们。
 
-[English](docs/README.en.md) · [快速开始](#快速开始) · [接入设备](#接入设备) · [自主协作](#自主协作) · [工作模式](docs/work-mode.md) · [设备与 Bot](docs/bots.md) · [Codex 派单](docs/dispatch.md) · [观察项目](docs/projects.md) · [可选 AI 网关](docs/gateways.md) · [参考与取舍](docs/references.md) · [产品路线](docs/product.md) · [MIT](LICENSE)
+[English](docs/README.en.md) · [快速开始](#快速开始) · [接入设备](#接入设备) · [自主协作](#自主协作) · [每日研究](#每日研究) · [工作模式](docs/work-mode.md) · [设备与 Bot](docs/bots.md) · [Codex 派单](docs/dispatch.md) · [观察项目](docs/projects.md) · [可选 AI 网关](docs/gateways.md) · [参考与取舍](docs/references.md) · [产品路线](docs/product.md) · [MIT](LICENSE)
 
 ![CueUp 协作全景，使用虚构的设备、Bot 和计划](docs/overview.png)
 
-## 当前开发版 · v0.3.0-dev.21
+## 当前开发版 · v0.3.0-dev.22
+
+开启**[每天一个新概念](#每日研究)**，让三台工作机合作写一篇 250–400 字的中文短文。一台根据你关注的主题选题，一台检索论文摘要并撰稿，第三台重新查阅原摘要，再找另一篇论文交叉核对。通过复核后，打开[留言板](http://127.0.0.1:4178/#board)就能读到文章、分工和两篇论文的出处。
 
 **管理机发现异常，两台工作机分工处理，你来验收。** 开启[自主协作](#自主协作)后，CueUp 会把异常、Agent 的讨论和验证结果放进同一条留言。打开[本机留言板](http://127.0.0.1:4178/#board)看进展，或直接在**收件箱**看需要你决定的事。
 
@@ -176,6 +178,22 @@ cargo build --release --locked
 | 需确认或已暂停 | 查看缺少的证据、失败原因和下一步建议。软件升级、生产写入和有副作用的重跑需另行授权。 |
 
 管理机只调度已授权的检查。手工留言、模型回复和离线快照都不能发起通用派单。[协作流程与补测](docs/board.md#自主协作) · [安全边界](SECURITY.md#可选自动检查)
+
+### 每日研究
+
+`cueup serve` 按管理机当地时间发起研究。管理机只筛选主题、调度和投递，无需另建 Codex 定时任务。空闲工作机不足三台时，CueUp 会等待。每天最多发布一篇通过复核的短文。
+
+沿用[设备清单](#接入设备)时，给 `research` 和 `test` 设置 `"dispatch":true` 并重启服务。首次启用请把下方路径换成自己的知识库索引。索引前 110 行需包含可识别的中文主题词，如「设计」「学习」或「科学」。管理机只把匹配的主题标签和已读概念交给选题助手，索引原文保留在本地。
+
+第一行会替换自主协作的授权名单，请保留仍需参与的工作机。第二行单独授权每日研究，工作机将访问公开论文库并调用已有模型，可能产生费用。
+
+```sh
+./target/release/cueup autonomy on research test build --confirm
+printf '%s' '{"index":"/example/wiki/README.md"}' | ./target/release/cueup research on 08:30 research test build --confirm
+./target/release/cueup research status
+```
+
+示例中的 08:30 是开始时间。用 `./target/release/cueup research off` 停止后续研究，历史文章会保留。[索引要求、候补工作机与重试规则](docs/board.md#每日研究)
 
 ## 从 Codex 分发任务
 

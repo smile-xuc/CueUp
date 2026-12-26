@@ -170,3 +170,50 @@ fn previous_consent_is_not_silently_widened_and_usage_survives_renewal() {
     assert_eq!(new["renewalRequired"], false);
     assert!(new.get("remaining").is_none());
 }
+
+#[test]
+fn daily_research_is_separately_enrolled_and_never_exports_private_index() {
+    let home = Home::new();
+    let file = home.root().join("devices.json");
+    let mut devices: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    devices[2]["dispatch"] = json!(true);
+    fs::write(file, devices.to_string()).unwrap();
+    let path = home.0.join("README.md");
+    fs::write(&path, "视觉与记忆，隐藏的个人记录").unwrap();
+    let ctx = Some(json!({"index":path,"skip":["已读概念"]}));
+    let args = [
+        "research",
+        "on",
+        "08:30",
+        "lab",
+        "qa",
+        "portable",
+        "--confirm",
+    ];
+    assert!(home.run(&args, ctx.clone()).is_none());
+    home.autonomy(&["on", "lab", "qa", "portable", "--confirm"])
+        .unwrap();
+    assert!(home.run(&args[..6], ctx.clone()).is_none());
+    assert!(
+        home.run(
+            &["research", "on", "08:30", "lab", "qa", "lab", "--confirm"],
+            ctx.clone()
+        )
+        .is_none()
+    );
+    assert_eq!(home.run(&args, ctx).unwrap()["enabled"], true);
+    let view = home.run(&["board", "list"], None).unwrap();
+    assert_eq!(view["research"]["clock"], "08:30");
+    for private in ["已读概念", "README.md", "个人记录", "enrollment", "grant"] {
+        assert!(!view.to_string().contains(private));
+    }
+    home.autonomy(&["off"]).unwrap();
+    assert_eq!(
+        home.run(&["research", "status"], None).unwrap()["enabled"],
+        false
+    );
+    assert_eq!(
+        home.run(&["research", "off"], None).unwrap()["enabled"],
+        false
+    );
+}

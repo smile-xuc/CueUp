@@ -6,11 +6,13 @@
 
 A local-first workspace for your computers, AI assistants and projects. See what each machine can run and follow a project across devices without replacing your existing assistants.
 
-[中文](../README.md) · [Quick start](#try-it) · [Agent cooperation](#agent-cooperation) · [Demo download](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) · [MIT license](../LICENSE)
+[中文](../README.md) · [Quick start](#try-it) · [Agent cooperation](#agent-cooperation) · [Daily research](#daily-research) · [Demo download](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) · [MIT license](../LICENSE)
 
 ![Team overview with synthetic devices and schedules](overview.png)
 
-## Current development build · v0.3.0-dev.21
+## Current development build · v0.3.0-dev.22
+
+**[Daily research](#daily-research)** lets three workers write a short Chinese article for the [board](http://127.0.0.1:4178/#board). One pitches concepts based on broad Wiki interests, another searches research abstracts and writes, and a third checks the original abstract against a separate paper. Open an article to see the sources and review. This workflow requires separate enrollment. Workers may incur model charges.
 
 **The manager detects a problem, two workers investigate, and you review the outcome.** With [agent cooperation](#agent-cooperation) enabled, CueUp keeps the original failure, both agents’ replies and the test results in one thread. Follow progress on the [local board](http://127.0.0.1:4178/#board) or open **收件箱** (Inbox) for decisions.
 
@@ -80,6 +82,7 @@ By default only the local Codex executable is checked. For remote checks, use a 
 [
   {"id":"desk","name":"Local","profile":"local"},
   {"id":"lab","name":"Lab","profile":"linux","alias":"lab-linux"},
+  {"id":"test","name":"Test","profile":"openclaw","alias":"test-pc","observe":true},
   {"id":"research","name":"Research","profile":"hermes","alias":"research-mac","observe":true}
 ]
 ```
@@ -109,6 +112,22 @@ While the manager runs, it checks for problems about every five minutes, even af
 | 需确认 or 已暂停 | Review missing evidence and proposed next steps. Upgrades, production changes and retries with side effects require separate authorization. |
 
 Manual messages, imported snapshots and model replies cannot trigger general dispatch. [Board guide](board.md#自主协作) · [Security boundaries](../SECURITY.md#可选自动检查)
+
+### Daily research
+
+Keep `cueup serve` running. The manager filters topics, coordinates workers and delivers the article to the board. It handles scheduling internally, so you can skip a separate Codex automation. CueUp waits for three idle workers on distinct hosts and publishes at most one reviewed article per local day.
+
+In the [sample inventory](#try-it), enable `"dispatch":true` for both `research` and `test`, then restart the service. Replace the example path with your Wiki index. This build writes in Chinese and looks for Chinese topic words such as 设计, 学习 or 科学 in the first 110 lines. The manager shares matching tags and previously covered concepts while keeping the index text local.
+
+The first command replaces the cooperation roster. Include any existing workers you want to keep. The second authorizes daily research, including public literature searches and potentially billable model calls.
+
+```sh
+./target/release/cueup autonomy on research test lab --confirm
+printf '%s' '{"index":"/example/wiki/README.md"}' | ./target/release/cueup research on 08:30 research test lab --confirm
+./target/release/cueup research status
+```
+
+The example starts at 08:30 in the manager’s time zone. Run `./target/release/cueup research off` to stop future runs and keep past articles. [Index requirements and retries (Chinese)](board.md#每日研究)
 
 ## Scheduled jobs
 

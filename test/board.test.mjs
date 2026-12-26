@@ -114,3 +114,46 @@ with patch("pathlib.Path.home",return_value=Fake()):
   assert.equal(result.status,0,result.stderr)
   assert.equal(result.stdout.trim(),'DELIVERY')
 })
+
+test('每日短文显示两个协作方向，独立审稿人可追溯，来源仅接受论文编号',()=>{
+  const t=structuredClone(threads[0])
+  t.article={reviewer:'other:main'}
+  assert.deepEqual(board.sections([t]).articles,[t])
+  assert.equal(board.attention(t),false)
+  assert.deepEqual(board.select([t],{agent:'other:main'}),[t])
+  assert.deepEqual(board.select([t],{pair:t.to+'>other:main'}),[t])
+  assert.equal(board.network([t]).length,2)
+  assert.ok(board.network([t]).every(e=>e.review===0&&e.done===1))
+  assert.equal(board.sourceURL('12345678'),'https://pubmed.ncbi.nlm.nih.gov/12345678/')
+  for(const invalid of ['12345678?redirect','javascript:alert(1)','https://example.invalid','0182321',null])
+    assert.equal(board.sourceURL(invalid),'')
+  t.events.push({kind:'approve',actor:'human',at:Date.now()})
+  assert.deepEqual(board.sections([t]).done,[t])
+})
+
+test('工作机只读论文探针拒绝任意网址、重定向和与主论文不符的响应',async()=>{
+  const {spawnSync}=await import('node:child_process')
+  const code=readFileSync(new URL('../src/board/autonomy/literature.py',import.meta.url),'utf8').split('\ntry:\n')[0]
+  const checks=`
+calls=[]
+def fake(url,**params):
+    calls.append((url,params))
+    if "efetch" in url:
+        return ('<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>12345678</PMID><Article><Abstract><AbstractText>'+('data '*55)+'</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>').encode()
+    rows=[dict(pmid=k,title="Demo",abstractText="text "*80) for k in ['12345678','1234','22345678','22345678']]
+    rows.append(dict(pmid='32345678',title="Demo",abstractText="text "*80,isRetracted="Y"))
+    return json.dumps(dict(resultList=dict(result=rows))).encode()
+get=fake
+assert NoRedirect().redirect_request(None) is None
+for bad in ["https://example.invalid","test?a=3","test\\nname","x' OR *"]:
+    assert not search(bad,"")
+assert not calls
+assert not search("test topic","12345999")
+assert [x['id'] for x in search("test topic","12345678")]==["12345678","22345678"]
+assert 'NOT EXT_ID:12345678' in calls[-1][1]['query']
+assert 'efetch' in calls[-2][0] and calls[-2][1]['id']=="12345678"
+assert len(search("test topic",""))==2
+`
+  const res=spawnSync('python3',['-I','-B','-'],{input:code+checks,encoding:'utf8'})
+  assert.equal(res.status,0,res.stderr)
+})

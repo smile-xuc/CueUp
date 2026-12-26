@@ -37,7 +37,7 @@ fn input(limit: u64) -> Result<Vec<u8>> {
     ensure!(data.len() as u64 <= limit);
     Ok(data)
 }
-const USAGE: &str = "cueup serve [--chat [--key-stdin]] | autonomy status|off|on <device>... --confirm|retest <id> <revision> --confirm | brief | board relay <actor> <id> <revision> [--confirm] | board list | board inbox <device:bot> | board ask <from> <to> < issue.json | board post <actor> <id> <revision> < update.json | advise [devices|agent|mac|linux|windows|vm|models] | nearby | pair <id> <profile> <alias> <name> --confirm | pair remove <id> --confirm | ledger [resolve <generation> verified|stopped --confirm] | assess <device> <model> <task> --confirm | infer <device> <model> <task> --action <id> [--version <digest> --confirm] | route [--compute lan|cloud] [--runtime hermes|openclaw] | plugin daily-summary | status | refresh | check <id> | plan <id> [--bot <id>] [--project <name>] | send <id> [--bot <id>] [--project <name>] --confirm < task.txt | run <device:bot>... [--project <name>] [--for <task>] [--detach] [--confirm] | resume|branch <receipt> [--detach] [--confirm] | follow <batch> | telegram <device> [--project <name>] < event.json | space <key> <terminal|browser|files|outputs|list|init> | report [--stdin] | build";
+const USAGE: &str = "cueup serve [--chat [--key-stdin]] | research status|off|on HH:MM <workers> --confirm | autonomy status|off|on <device>... --confirm|retest <id> <revision> --confirm | brief | board relay <actor> <id> <revision> [--confirm] | board list | board inbox <device:bot> | board ask <from> <to> < issue.json | board post <actor> <id> <revision> < update.json | advise [devices|agent|mac|linux|windows|vm|models] | nearby | pair <id> <profile> <alias> <name> --confirm | pair remove <id> --confirm | ledger [resolve <generation> verified|stopped --confirm] | assess <device> <model> <task> --confirm | infer <device> <model> <task> --action <id> [--version <digest> --confirm] | route [--compute lan|cloud] [--runtime hermes|openclaw] | plugin daily-summary | status | refresh | check <id> | plan <id> [--bot <id>] [--project <name>] | send <id> [--bot <id>] [--project <name>] --confirm < task.txt | run <device:bot>... [--project <name>] [--for <task>] [--detach] [--confirm] | resume|branch <receipt> [--detach] [--confirm] | follow <batch> | telegram <device> [--project <name>] < event.json | space <key> <terminal|browser|files|outputs|list|init> | report [--stdin] | build";
 async fn run(args: &[&str], projects: &'static [Project]) -> Result<()> {
     let result = match args {
         ["serve"] | ["serve", "--chat"] | ["serve", "--chat", "--key-stdin"] => {
@@ -49,6 +49,10 @@ async fn run(args: &[&str], projects: &'static [Project]) -> Result<()> {
             let rows = config::load()?;
             let scans = refresh::Refresh::new(rows.clone(), projects)?;
             let listener = TcpListener::bind(http::ADDRESS).await?;
+            tokio::spawn(board::autonomy::research::watch(
+                scans.clone(),
+                rows.clone(),
+            ));
             tokio::spawn(board::autonomy::watch(scans.clone(), rows));
             return http::serve(listener, scans, chat).await;
         }
@@ -65,6 +69,7 @@ async fn run(args: &[&str], projects: &'static [Project]) -> Result<()> {
         ["autonomy", "retest", id, revision, "--confirm"] => {
             board::autonomy::retest(id, revision.parse()?, projects).await?
         }
+        ["research", opts @ ..] => board::autonomy::research::configure(opts)?,
         ["autonomy", opts @ ..] => board::autonomy::configure(opts)?,
         ["board", "relay", opts @ ..] => board::relay(opts).await?,
         ["board", opts @ ..] => board::execute(opts)?,
@@ -120,6 +125,9 @@ pub fn main_with_projects(projects: &'static [Project]) -> ExitCode {
     } else {
         // Never include raw command output, input data or transport errors.
         match args.first() {
+            Some(&"research") => {
+                eprintln!("无法配置每日研究。请核对索引、时间和至少三台不同的已获授权工作机。")
+            }
             Some(&"board") if args.get(1) == Some(&"relay") => {
                 eprintln!("未确认协作回帖，请先核对原帖、执行记录和授权，勿直接重派。")
             }

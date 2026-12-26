@@ -146,3 +146,20 @@
 .board-pilot .board-hint,.board-code .board-hint{margin:8px 0 3px}
 .board-code{margin:12px 0;padding:10px 12px}
 .board-code pre{white-space:pre;overflow:auto;font-size:12px;line-height:1.55;padding:10px;background:white;border-radius:6px}
+
+.board-daily,.board-sources{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px}
+.board-daily{margin:10px 6px;color:var(--weak);font-size:12px}
+.board-daily small{flex-basis:100%;font-size:12px}
+.board-paper{max-width:42em;margin:auto}
+.board-kicker{color:var(--green);font-size:13px;line-height:1.6;margin:7px 0 20px}
+.board-paper>p{font-size:16px;line-height:1.85;margin:0 0 1em}
+.board-sources{justify-content:flex-start;margin:14px 0}
+.board-sources a{line-height:2;text-decoration:underline;text-underline-offset:4px}
+.board-byline{font-size:13px;background:var(--mint);border-radius:12px;margin:12px 0;padding:12px 14px}
+.board-byline summary{cursor:pointer;color:var(--green)}
+.board-byline strong{display:block;margin:12px 0 4px}
+.board-byline p{line-height:1.7;color:var(--weak)}
+@media(max-width:735px){
+ .board-paper>p{font-size:15px;line-height:1.8}
+ .board-sources a,.board-paper .board-link{min-height:40px;display:flex;align-items:center}
+}

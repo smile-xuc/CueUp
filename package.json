@@ -1,7 +1,7 @@
 {
   "name": "cueup",
   "private": true,
-  "version": "0.3.0-dev.21",
+  "version": "0.3.0-dev.22",
   "license": "MIT",
   "description": "CueUp — a local-first workspace for your computers, assistants and projects",
   "scripts": {

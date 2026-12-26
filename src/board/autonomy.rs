@@ -1,6 +1,7 @@
 //! Finite, explicitly enrolled cooperation. Only the in-process scanner can
 //! construct a Signal. No text from an HTTP request, title or reply is executable.
 mod explore;
+pub(crate) mod research;
 use super::*;
 use crate::{
     config::{Profile, Target},
@@ -461,7 +462,7 @@ fn command(profile: Profile) -> Result<&'static str> {
         _ => bail!("not a worker"),
     })
 }
-fn decode(profile: Profile, raw: &[u8]) -> Result<Answer> {
+fn reply_body(profile: Profile, raw: &[u8]) -> Result<String> {
     let text = if profile == Profile::OpenClaw {
         let v: Value = serde_json::from_slice(raw)?;
         ensure!(
@@ -478,13 +479,21 @@ fn decode(profile: Profile, raw: &[u8]) -> Result<Answer> {
     } else {
         std::str::from_utf8(raw)?.trim().to_string()
     };
-    let result: Answer = serde_json::from_str(
+    Ok(text)
+}
+fn json_reply<T: serde::de::DeserializeOwned>(profile: Profile, raw: &[u8]) -> Result<T> {
+    let text = reply_body(profile, raw)?;
+    serde_json::from_str(
         text.trim()
             .strip_prefix("```json")
             .and_then(|s| s.strip_suffix("```"))
             .unwrap_or(&text)
             .trim(),
-    )?;
+    )
+    .map_err(Into::into)
+}
+fn decode(profile: Profile, raw: &[u8]) -> Result<Answer> {
+    let result: Answer = json_reply(profile, raw)?;
     ensure!(summary(&result.note) && result.note.encode_utf16().count() <= 68);
     Ok(result)
 }
@@ -559,19 +568,42 @@ async fn consult(
     request(grant, r, prompt).await
 }
 async fn request(grant: &str, r: &Target, prompt: String) -> Result<(Answer, String)> {
+    agent_call(grant, r, prompt, decode, || Ok(()), false).await
+}
+async fn agent_call<T>(
+    grant: &str,
+    r: &Target,
+    prompt: String,
+    parse: fn(Profile, &[u8]) -> Result<T>,
+    check: impl Fn() -> Result<()>,
+    research: bool,
+) -> Result<(T, String)> {
     permitted(grant, r)?;
     ensure!(crate::nearby::trusted(r).await);
+    // Drafting and comparing multiple abstracts can take longer than the
+    // short diagnostic turns. Only the time budget changes for this workflow.
     let cmd = command(r.profile)?;
+    let (cmd, timeout) = if research {
+        (
+            cmd.replace("--run-budget 70", "--run-budget 210")
+                .replace("--timeout 75", "--timeout 210")
+                .replace("timeout 100 codex", "timeout 210 codex"),
+            240,
+        )
+    } else {
+        (cmd.to_string(), 120)
+    };
     let id = Uuid::new_v4().simple().to_string();
     let lease = guard::autonomous(&r.id, &id)?;
     let raw = lease
         .run(false, async {
             permitted(grant, r)?;
+            check()?;
             store::edit(STATE, |p| reserve_turn(p, grant, r, now()))?;
-            ssh(r, cmd, prompt.as_bytes(), 120, 65536).await
+            ssh(r, &cmd, prompt.as_bytes(), timeout, 65536).await
         })
         .await?;
-    let ans = decode(r.profile, &raw)?;
+    let ans = parse(r.profile, &raw)?;
     store::edit(STATE, |p: &mut State| {
         ensure!(p.grant == grant && p.matches(r));
         p.replies.insert(r.id.clone(), now());
@@ -1593,6 +1625,7 @@ mod tests {
         let mut s = observations(&db, WINDOW).pop().unwrap();
         s.case.stage = Stage::Hold;
         let mut t = Thread {
+            article: None,
             id: hash("thread"),
             project: s.project,
             title: s.title,
