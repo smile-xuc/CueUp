@@ -10,8 +10,9 @@
   function stateName(t){
     const status=phase(t)
     if(!t.automation||['approve','return'].includes(status))return phases[status]
-    return ({working:'协作中',hold:'需确认',stopped:'已暂停',tested:'候选待验收',recovered:'恢复待验收'})[t.automation.stage]||phases[status]
+    return ({working:'协作中',hold:'需确认',stopped:'已暂停',tested:'候选待验收',recovered:'恢复待验收',insight:'已复核',inconclusive:'待观察'})[t.automation.stage]||phases[status]
   }
+  function insight(t){return ['insight','inconclusive'].includes(t.automation?.stage)&&phase(t)==='submit'}
   function attention(t){return NEED.includes(stateName(t))}
   function latestAt(t){return t.events.at(-1).at}
   function select(threads,{agent='',pair='',task=''}={}){
@@ -19,8 +20,8 @@
       .sort((a,b)=>latestAt(b)-latestAt(a))
   }
   function sections(threads,opts){
-    const items=select(threads,opts),groups={need:[],doing:[],done:[]}
-    for(const t of items)groups[attention(t)?'need':phase(t)==='approve'?'done':'doing'].push(t)
+    const items=select(threads,opts),groups={need:[],doing:[],done:[],insights:[]}
+    for(const t of items)groups[insight(t)?'insights':attention(t)?'need':phase(t)==='approve'?'done':'doing'].push(t)
     return groups
   }
   const key=t=>t.from+'>'+t.to
@@ -33,7 +34,7 @@
       const edge=edges.get(id)
       edge.count++
       if(phase(t)!=='ask')edge.claimed++
-      if(pending(t))edge.review++
+      if(pending(t)&&!insight(t))edge.review++
       if(phase(t)==='approve')edge.done++
     }
     return [...edges.values()].sort((a,b)=>b.review-a.review||b.count-a.count)
@@ -210,25 +211,28 @@
     }
     function autonomy(list){
       const a=data.autonomy
-      if(!live||(!a?.enabled&&!a?.fault&&!(a&&!a.enabled&&a.last)))return
+      if(!live||(!a?.enabled&&!a?.fault&&!a?.last&&!a?.renewalRequired))return
       const box=node('details','board-pilot')
       const title=node('summary')
       const n=a.workers?.length||0
       if(a.fault){
         box.classList.add('is-fault')
         title.append(node('i','board-dot'),node('strong','','自主协作异常'))
-      }else if(!a.enabled)title.append(node('strong','','自主协作已暂停'))
+      }else if(a.renewalRequired)title.append(node('strong','','自主协作等待重新授权'))
+      else if(!a.enabled)title.append(node('strong','','自主协作已暂停'))
       else title.append(node('strong','','自主协作运行中 · '+n+' 台'))
       box.append(title)
+      if(a.renewalRequired)box.append(note('新版取消了每日请求上限，增加了主动探索。确认费用后，请在管理机重新授权要参与的工作机。'))
       if(a.fault)box.append(note('请检查工作机授权与采集情况。未核实的问题不会自动重试。'))
       if(a.enabled||a.last){
-        if(a.interval)box.append(note('每 '+a.interval/60+' 分钟检查一次。最近 24 小时已用 '+(a.limit-a.remaining)+' / '+a.limit+' 次模型请求。'))
+        if(a.last)box.append(note('上次巡检 '+exact(a.last).slice(0,-3)+' · 近 24 小时发起 '+(a.requests24h??0)+' 次模型请求'))
+        if(a.enabled)box.append(note('约每 '+a.interval/60+' 分钟巡检。按需协作，不设次数上限，可能产生模型费用。'))
         for(const w of a.workers||[]){
           const row=node('div','board-peer'),device=byID(w.id)?.d
           row.append(node('span','',device?.name||w.id),node('small','',w.repliedAt?'最近回帖 · '+exact(w.repliedAt).slice(0,-3):'已授权 · 尚无回帖'))
           box.append(row)
         }
-        box.append(note('暂停请在管理机执行 cueup autonomy off。网页不能开关自主协作。'))
+        if(a.enabled)box.append(note('暂停请在管理机执行 cueup autonomy off。网页不能开关自主协作。'))
       }
       list.append(box)
     }
@@ -250,9 +254,9 @@
         clear.setAttribute('aria-label','清除筛选 · '+chip)
         bar.append(clear);list.append(bar)
       }
-      const total=groups.need.length+groups.doing.length+groups.done.length
+      const total=groups.insights.length+groups.need.length+groups.doing.length+groups.done.length
       if(!total)list.append(note(!data.agents.length?'清单里还没有 Agent，接入工作设备后可以开始协作。':data.threads.length?'没有符合筛选条件的留言。':'还没有留言。用「提问题」开始，或由 Agent 通过管理机发起求助。'))
-      for(const [key,title] of [['need','需要我处理'],['doing','进行中'],['done','已结束']]){
+      for(const [key,title] of [['insights','团队发现'],['need','需要我处理'],['doing','进行中'],['done','已结束']]){
         const items=groups[key]
         if(!items.length)continue
         const head=node('div','board-section')
@@ -267,7 +271,7 @@
       }
     }
     function tag(t){
-      const kind=attention(t)?'need':phase(t)==='approve'?'approve':'doing'
+      const kind=attention(t)?'need':phase(t)==='approve'||insight(t)?'approve':'doing'
       return node('span','board-state is-'+kind,stateName(t))
     }
     function edit(key,field,placeholder,size=96){
@@ -348,7 +352,10 @@
       if(more)head.append(more)
       pane.append(head)
       const result=node('section','board-result')
-      result.append(node('strong','','最新结果'),node('p','',conclusion(t)))
+      const study=['timing','collision'].includes(t.automation?.fault)
+      result.append(node('strong','',study?'团队发现 · '+stateName(t):'最新结果'),node('p','',conclusion(t)))
+      if(t.automation?.recoveredAt)result.append(note('原始来源于 '+exact(t.automation.recoveredAt).slice(0,-3)+' 连续两轮复查正常。未部署修复。'))
+      if(t.automation)result.append(note(machine(t.to)+' 接手 · '+machine(t.from)+' 复核'))
       pane.append(result)
       const proof=proofOf(t)
       if(proof)pane.append(proof)
@@ -371,7 +378,8 @@
       for(const event of t.events){
         const item=node('li'),meta=node('div','board-meta')
         const action=t.automation&&event.receipt&&event.actor===t.from?'独立复核':verbs[event.kind]
-        meta.append(node('strong','',name(event.actor)),node('span','',action),node('time','',exact(event.at).slice(0,-3)))
+        const system=t.automation&&!event.receipt&&event.actor!=='human'
+        meta.append(node('strong','',system?'CueUp 巡检':name(event.actor)),node('span','',study&&event.kind==='submit'?'记录发现':action),node('time','',exact(event.at).slice(0,-3)))
         item.append(meta,node('p','',event.text))
         if(event.receipt){
           const task=env.tasks.items().find(item=>item.run?.source==='desk'&&item.run.id.slice(4)===event.receipt)
@@ -382,6 +390,12 @@
       }
       process.append(log);pane.append(process)
       if(phase(t)==='approve')return
+      if(insight(t)){
+        const actions=node('div','board-actions')
+        actions.append(note('仅供参考，未改动任务。'),short('收下并归档',()=>save({action:'approve',id:t.id,revision:t.events.length,text:'已阅，保留为参考。'}),'board-link'))
+        pane.append(actions)
+        return
+      }
       const reply=node('div','board-reply')
       const review=pending(t)
       const field=edit(t.id,'text',review?'复核意见，退回时请写明原因':'补充线索或验收要求，限 96 字')
@@ -442,7 +456,7 @@
       }
       const list=node('div','board-index'),pane=node('div','board-pane')
       const groups=sections(data.threads,query())
-      const items=[...groups.need,...groups.doing,...groups.done]
+      const items=[...groups.insights,...groups.need,...groups.doing,...groups.done]
       if(!items.some(t=>t.id===chosen))chosen=items[0]?.id||''
       directory(list,groups)
       if(page==='new')create(pane)

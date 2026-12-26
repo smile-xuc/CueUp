@@ -1,5 +1,6 @@
 //! Finite, explicitly enrolled cooperation. Only the in-process scanner can
 //! construct a Signal. No text from an HTTP request, title or reply is executable.
+mod explore;
 use super::*;
 use crate::{
     config::{Profile, Target},
@@ -14,9 +15,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 pub(super) const STATE: &str = "cooperation.json";
 const WINDOW: i64 = 86_400_000;
-const LIMIT_TURNS: usize = 12;
 const PERIOD: u64 = 300;
-const CAP: usize = 2;
 fn hash(text: &str) -> String {
     Uuid::from_slice(&Sha256::digest(text)[..16])
         .unwrap()
@@ -28,6 +27,8 @@ fn hash(text: &str) -> String {
 #[serde(default, deny_unknown_fields)]
 struct State {
     enabled: bool,
+    // A previous grant only covered metered diagnostics.
+    unmetered: bool,
     grant: String,
     workers: BTreeMap<String, String>,
     replies: BTreeMap<String, i64>,
@@ -48,13 +49,17 @@ fn identity(r: &Target) -> Result<String> {
 impl State {
     fn matches(&self, r: &Target) -> bool {
         self.enabled
+            && self.unmetered
             && self
                 .workers
                 .get(&r.id)
                 .is_some_and(|v| identity(r).as_ref().ok() == Some(v))
     }
-    fn remaining(&self, time: i64) -> usize {
-        LIMIT_TURNS.saturating_sub(self.turns.iter().filter(|&&at| at > time - WINDOW).count())
+    fn requests(&self, time: i64) -> usize {
+        self.turns
+            .iter()
+            .filter(|&&at| at > time - WINDOW && at <= time)
+            .count()
     }
 }
 pub(crate) fn configure(opts: &[&str]) -> Result<Value> {
@@ -85,6 +90,7 @@ pub(crate) fn configure(opts: &[&str]) -> Result<Value> {
                     p.replies.clear()
                 }
                 p.enabled = true;
+                p.unmetered = true;
                 p.last = 0;
                 p.fault = false;
                 p.grant = Uuid::new_v4().simple().to_string();
@@ -106,8 +112,10 @@ pub(super) fn status() -> Value {
         .filter(|r| p.matches(r))
         .map(|r| json!({"id":r.id,"repliedAt":p.replies.get(&r.id)}))
         .collect();
-    json!({"enabled":p.enabled,"fault":p.fault || p.enabled&&workers.len()!=p.workers.len(),"workers":workers,
-        "last":p.last,"interval":PERIOD,"remaining":p.remaining(now()),"limit":LIMIT_TURNS})
+    let active = p.enabled && p.unmetered;
+    json!({"enabled":active,"renewalRequired":p.enabled && !p.unmetered,
+        "fault":active && (p.fault || workers.len()!=p.workers.len()),"workers":workers,
+        "last":p.last,"interval":PERIOD,"requests24h":p.requests(now())})
 }
 fn permitted(grant: &str, r: &Target) -> Result<()> {
     let p: State = store::read(STATE)?;
@@ -132,19 +140,25 @@ enum Fault {
     Service,
     Connection,
     Collector,
+    Timing,
+    Collision,
+    Delivery,
 }
 impl Fault {
     fn label(self) -> &'static str {
         match self {
             Self::Schedule => "定时任务上次执行失败",
             Self::Update => "自动更新计划执行失败",
-            Self::Timeout => "监测分路调用超时",
-            Self::Limit => "监测分路受到限流",
+            Self::Timeout => "调用超时",
+            Self::Limit => "请求受到限流",
             Self::Auth => "认证失败",
             Self::Network => "网络请求失败",
-            Self::Invalid => "监测分路返回异常",
+            Self::Invalid => "返回格式异常",
             Self::Service => "家庭服务连接异常",
             Self::Connection => "设备连接异常",
+            Self::Delivery => "投递失败",
+            Self::Timing => "分路耗时对照",
+            Self::Collision => "计划错峰模拟",
             Self::Collector => "采集器未能返回有效数据",
         }
     }
@@ -157,6 +171,8 @@ enum Stage {
     Stopped,
     Tested,
     Recovered,
+    Insight,
+    Inconclusive,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -203,6 +219,8 @@ struct Signal {
     project: String,
     // Deliberately only measurements. Do not send user-authored labels or raw errors.
     samples: Vec<(u32, bool)>,
+    study: Option<explore::Study>,
+    job_hash: Option<String>,
 }
 fn task_key(parts: &[&str]) -> String {
     let (mut a, mut b) = (2166136261u32, 5381u32);
@@ -246,6 +264,8 @@ fn signal(
             "自动巡检".into()
         },
         samples: vec![],
+        study: None,
+        job_hash: None,
     }
 }
 fn fresh(at: &str, time: i64) -> bool {
@@ -277,7 +297,7 @@ fn observations(db: &Snapshot, time: i64) -> Vec<Signal> {
                 } else {
                     Fault::Schedule
                 };
-                found.push(signal(
+                let mut issue = signal(
                     &d.id,
                     &["job", &d.id, &group.source, &j.title],
                     "",
@@ -285,7 +305,12 @@ fn observations(db: &Snapshot, time: i64) -> Vec<Signal> {
                     kind,
                     &format!("{} · 上次失败", j.title),
                     "定时任务",
-                ));
+                );
+                if matches!(group.source.as_str(), "openclaw" | "hermes") && j.title != "名称已隐藏"
+                {
+                    issue.job_hash = Some(hash(&j.title));
+                }
+                found.push(issue);
             }
         }
     }
@@ -411,6 +436,10 @@ enum Action {
     Backoff,
     Hold,
     Accept,
+    Median,
+    Tail,
+    Earliest,
+    Spacing,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -459,7 +488,19 @@ fn decode(profile: Profile, raw: &[u8]) -> Result<Answer> {
     ensure!(summary(&result.note) && result.note.encode_utf16().count() <= 68);
     Ok(result)
 }
-fn question(fault: Fault, proof: Option<&Proof>, network: bool) -> String {
+fn diagnosis(value: &[u8]) -> Option<Fault> {
+    match std::str::from_utf8(value).ok()?.trim() {
+        "CONNECTION" => Some(Fault::Network),
+        "RATE" => Some(Fault::Limit),
+        "TIMEOUT" => Some(Fault::Timeout),
+        "AUTH" => Some(Fault::Auth),
+        "DELIVERY" => Some(Fault::Delivery),
+        "FORMAT" => Some(Fault::Invalid),
+        _ => None,
+    }
+}
+fn question(fault: Fault, proof: Option<&Proof>, detail: Option<Fault>) -> String {
+    let network = matches!(detail, Some(Fault::Network | Fault::Timeout | Fault::Limit));
     let scope = match proof {
         Some(Proof::Recovered) => {
             "复核方。已重新读取两次真实状态，均已恢复。确认复查充分用 accept，否则 hold。"
@@ -473,11 +514,14 @@ fn question(fault: Fault, proof: Option<&Proof>, network: bool) -> String {
         }
         None => "接手方。安全复查用 recheck，需升级、写入或改权限用 hold。不得重跑原任务。",
     };
-    let cause = if network {
-        "，原机报告连接错误"
-    } else {
-        ""
-    };
+    let cause = detail
+        .map(|f| {
+            format!(
+                "，同次执行的错误类别为{}，请给出有针对性的下一步建议",
+                f.label()
+            )
+        })
+        .unwrap_or_default();
     format!(
         "CueUp 内部诊断，{}{}。{} 不调用工具、不执行命令、不修改任何文件或外发消息。仅回复一个 JSON 对象，action 为英文小写，note 是一句不超过四十字的中文建议。不要声称已修复，不含路径、地址或凭据。格式示例 {{\"action\":\"hold\",\"note\":\"请核对来源配置。\"}}",
         fault.label(),
@@ -488,7 +532,6 @@ fn question(fault: Fault, proof: Option<&Proof>, network: bool) -> String {
 fn reserve_turn(p: &mut State, grant: &str, row: &Target, time: i64) -> Result<()> {
     ensure!(p.grant == grant && p.matches(row));
     p.turns.retain(|at| *at > time - WINDOW);
-    ensure!(p.turns.len() < LIMIT_TURNS);
     p.turns.push(time);
     Ok(())
 }
@@ -497,11 +540,9 @@ async fn consult(
     r: &Target,
     s: &Signal,
     proof: Option<&Proof>,
-    network: bool,
+    detail: Option<Fault>,
 ) -> Result<(Answer, String)> {
-    permitted(grant, r)?;
-    ensure!(crate::nearby::trusted(r).await);
-    let mut prompt = question(s.case.fault, proof, network);
+    let mut prompt = question(s.case.fault, proof, detail);
     if !s.samples.is_empty() {
         let stats = Repair::build(s);
         prompt.push_str(&format!(
@@ -515,13 +556,18 @@ async fn consult(
             a.attempts, a.base_ms
         ));
     }
+    request(grant, r, prompt).await
+}
+async fn request(grant: &str, r: &Target, prompt: String) -> Result<(Answer, String)> {
+    permitted(grant, r)?;
+    ensure!(crate::nearby::trusted(r).await);
     let cmd = command(r.profile)?;
     let id = Uuid::new_v4().simple().to_string();
-    store::edit(STATE, |p| reserve_turn(p, grant, r, now()))?;
     let lease = guard::autonomous(&r.id, &id)?;
     let raw = lease
         .run(false, async {
             permitted(grant, r)?;
+            store::edit(STATE, |p| reserve_turn(p, grant, r, now()))?;
             ssh(r, cmd, prompt.as_bytes(), 120, 65536).await
         })
         .await?;
@@ -621,6 +667,7 @@ fn recovered(snapshot: &Snapshot, case: &Case, task: &str, time: i64) -> bool {
         return false;
     }
     match case.fault {
+        Fault::Timing | Fault::Collision => false,
         Fault::Connection | Fault::Service => d.check != "unknown",
         Fault::Collector => {
             d.schedules
@@ -779,12 +826,47 @@ fn follow_up(
 
 // Thread reservation and deduplication share the same atomic transaction as
 // human reviews. A lost response never causes an unattended second send.
+// A newer, independently observed run may continue a parked schedule.
+// Never replay the same observation, an uncertain send or a human decision.
+fn repeat_schedule(t: &Thread, s: &Signal) -> bool {
+    t.automation.as_ref().is_some_and(|c| {
+        c.stage == Stage::Hold
+            && matches!(c.fault, Fault::Schedule | Fault::Update)
+            && c.source == s.case.source
+            && c.fault == s.case.fault
+            && c.origin == s.case.origin
+            && s.case.failure_at > c.failure_at
+            && t.events.iter().all(|e| e.actor != HUMAN)
+            && t.events
+                .iter()
+                .rev()
+                .find(|e| e.kind != Kind::Note)
+                .is_some_and(|e| e.kind == Kind::Claim)
+    })
+}
 fn duplicate(board: &Board, s: &Signal) -> bool {
     board.iter().any(|t| {
         t.automation.as_ref().is_some_and(|c| {
-            c.key == s.case.key
-                || (c.source == s.case.source
-                    && t.events.last().is_some_and(|e| e.kind != Kind::Approve))
+            if c.key == s.case.key {
+                return true;
+            }
+            if c.source != s.case.source
+                || t.events.last().is_some_and(|e| e.kind == Kind::Approve)
+                || repeat_schedule(t, s)
+            {
+                return false;
+            }
+            if s.study.is_some() && matches!(c.stage, Stage::Insight | Stage::Inconclusive) {
+                return false;
+            }
+            let recovered = c.recovered_at.or_else(|| {
+                (c.stage == Stage::Recovered)
+                    .then(|| t.events.last().map(|e| e.at))
+                    .flatten()
+            });
+            !recovered.is_some_and(|at| {
+                s.case.failure_at > at && t.events.iter().all(|e| e.actor != HUMAN)
+            })
         })
     })
 }
@@ -793,6 +875,22 @@ fn begin(s: &Signal, from: &Target, to: &Target) -> Result<Option<String>> {
     store::edit(FILE, |b: &mut Board| {
         if duplicate(b, s) {
             return Ok(None);
+        }
+        if let Some(t) = b.iter_mut().find(|t| repeat_schedule(t, s)) {
+            if t.from != format!("{}:main", from.id) || t.to != format!("{}:main", to.id) {
+                return Ok(None);
+            }
+            t.automation = Some(s.case.clone());
+            t.events.push(Event {
+                actor: t.from.clone(),
+                kind: Kind::Note,
+                at: now(),
+                text: "同一计划的新一次执行仍然失败。沿用本帖复核新证据，未重跑任务。".into(),
+                receipt: None,
+                evidence: None,
+            });
+            t.validate()?;
+            return Ok(Some(t.id.clone()));
         }
         let ask_id = ask(
             b,
@@ -803,10 +901,14 @@ fn begin(s: &Signal, from: &Target, to: &Target) -> Result<Option<String>> {
                 project: s.project.clone(),
                 title: s.title.clone(),
                 task: Some(s.task.clone()),
-                text: format!(
-                    "自动巡检发现{}。请检查原因，限只读复查与隔离修复。",
-                    s.case.fault.label()
-                ),
+                text: if let Some(study) = &s.study {
+                    study.description()
+                } else {
+                    format!(
+                        "自动巡检发现{}。请检查原因，限只读复查与隔离修复。",
+                        s.case.fault.label()
+                    )
+                },
             },
         )?;
         let t = b.last_mut().unwrap();
@@ -849,7 +951,7 @@ fn halt(id: &str) -> Result<()> {
     record(
         id,
         Kind::Note,
-        "本轮未取得完整凭证。请检查工作机、额度和执行记录，已停止自动重试。",
+        "本轮未取得完整凭证。请检查工作机与执行记录，已停止自动重试。",
         None,
         Some((Stage::Stopped, None, None)),
     )
@@ -892,21 +994,42 @@ async fn investigate(
     from: &Target,
     to: &Target,
 ) -> Result<()> {
-    let connection = s.case.fault == Fault::Update
+    if let Some(study) = &s.study {
+        return explore::collaborate(study, grant, id, from, to).await;
+    }
+    let detail = if let Some(key) = &s.job_hash
         && from.id == s.case.origin
-        && from.profile == Profile::Hermes
-        && std::str::from_utf8(&python(grant, from, include_str!("diagnose.py")).await?)?.trim()
-            == "CONNECTION";
-    if connection {
+        && from.schedules == Some(true)
+        && matches!(from.profile, Profile::Hermes | Profile::OpenClaw)
+    {
+        let source = if from.profile == Profile::Hermes {
+            ".hermes"
+        } else {
+            ".openclaw"
+        };
+        let code = format!(
+            "SOURCE = '{source}'\nWHEN = {}\nTITLE_HASH = '{key}'\n{}",
+            s.case.failure_at / 1000,
+            include_str!("diagnose.py")
+        );
+        diagnosis(&python(grant, from, &code).await?)
+    } else {
+        None
+    };
+    let connection = matches!(detail, Some(Fault::Network | Fault::Timeout | Fault::Limit));
+    if let Some(category) = detail {
         record(
             id,
             Kind::Note,
-            "原机只读检查发现更新脚本报告连接错误。未读取到可证明更新成功的记录。",
+            &format!(
+                "原机匹配到同一次失败记录，错误类别为{}。未重跑原计划。",
+                category.label()
+            ),
             None,
             None,
         )?;
     }
-    let (plan, ticket) = consult(grant, to, s, None, connection).await?;
+    let (plan, ticket) = consult(grant, to, s, None, detail).await?;
     record(id, Kind::Claim, &plan.note, Some(ticket), None)?;
     permitted(grant, from)?;
     let mut retried = recheck(scans, s).await?;
@@ -965,7 +1088,7 @@ async fn investigate(
             None,
         )?;
     }
-    let (verdict, ticket) = consult(grant, from, s, Some(&proof), connection).await?;
+    let (verdict, ticket) = consult(grant, from, s, Some(&proof), detail).await?;
     record(id, Kind::Note, &verdict.note, Some(ticket), None)?;
     let result = agree(proof, verdict.action);
     let (kind, text) = match result.0 {
@@ -994,13 +1117,14 @@ pub(crate) async fn retest(
     projects: &'static [crate::projects::Project],
 ) -> Result<Value> {
     let p: State = store::read(STATE)?;
-    ensure!(p.enabled && p.remaining(now()) >= 2);
+    ensure!(p.enabled && p.unmetered);
     let rows = config::load()?;
     let t = read()?
         .into_iter()
         .find(|t| t.id == id)
         .context("missing")?;
     let c = t.automation.as_ref().context("not automatic")?;
+    ensure!(!matches!(c.fault, Fault::Timing | Fault::Collision));
     ensure!(revision == t.events.len() && retryable(&t));
     let role = |key: &str| {
         rows.iter()
@@ -1069,6 +1193,8 @@ fn choose<'a>(workers: &[&'a Target], s: &Signal, n: usize) -> Option<(&'a Targe
         .filter(|d| d.id != from.id)
         .collect();
     let preferred = match s.case.fault {
+        Fault::Timing => Profile::Linux,
+        Fault::Collision => Profile::Hermes,
         Fault::Update | Fault::Schedule => Profile::OpenClaw,
         Fault::Timeout | Fault::Network | Fault::Limit | Fault::Invalid => Profile::Linux,
         _ => Profile::Hermes,
@@ -1132,46 +1258,79 @@ async fn cycle(
     );
     survey(scans, rows, p).await?;
     let live = scans.read();
-    let ledger = guard::status()?;
-    let workers: Vec<_> = enrolled
-        .iter()
-        .copied()
-        .filter(|r| {
-            ready(&live, r)
-                && ledger.idle_host(&policy, &r.id)
-                && ledger.capacity(&policy, &r.id, "agent", 512).is_ok()
-        })
-        .collect();
     let board = read()?;
     follow_up(&board, &live, rows, p, readings)?;
-    let mut count = 0;
-    for s in problems(&live, rows, now()) {
-        if count == CAP || p.remaining(now()) < (count + 1) * 2 {
-            break;
-        }
-        if duplicate(&board, &s) {
-            continue;
-        }
-        let Some(row) = rows.iter().find(|r| r.id == s.case.origin) else {
-            continue;
-        };
-        if !p.matches(row) && !matches!(row.profile, Profile::Local | Profile::HomeAssistant) {
-            continue;
-        }
-        let Some((from, to)) = choose(&workers, &s, count) else {
-            break;
-        };
-        permitted(&p.grant, from)?;
-        permitted(&p.grant, to)?;
-        if let Some(id) = begin(&s, from, to)? {
-            count += 1;
-            if investigate(scans, &p.grant, &s, &id, from, to)
-                .await
-                .is_err()
-            {
-                halt(&id)?;
+    let mut queue = problems(&live, rows, now());
+    queue.extend(explore::discover(&live, &enrolled, now()));
+    queue.retain(|s| {
+        !duplicate(&board, s)
+            && rows.iter().any(|r| {
+                r.id == s.case.origin
+                    && (p.matches(r)
+                        || matches!(r.profile, Profile::Local | Profile::HomeAssistant))
+            })
+    });
+    // Drain the queue in disjoint pairs. A busy worker defers work to fresh
+    // observations instead of consuming a turn or putting a thread on hold.
+    while !queue.is_empty() {
+        let ledger = guard::status()?;
+        let state: State = store::read(STATE)?;
+        ensure!(state.grant == p.grant);
+        let mut free: Vec<_> = enrolled
+            .iter()
+            .copied()
+            .filter(|r| {
+                ready(&live, r)
+                    && ledger.idle_host(&policy, &r.id)
+                    && ledger.capacity(&policy, &r.id, "agent", 512).is_ok()
+            })
+            .collect();
+        free.sort_by_key(|r| state.replies.get(&r.id).copied().unwrap_or_default());
+        let mut batch = vec![];
+        let mut waiting = vec![];
+        for s in queue {
+            let pair = if let Some(t) = board.iter().find(|t| repeat_schedule(t, &s)) {
+                let worker = |id: &str| {
+                    free.iter()
+                        .copied()
+                        .find(|r| format!("{}:main", r.id) == id)
+                };
+                worker(&t.from).zip(worker(&t.to))
+            } else {
+                choose(&free, &s, 0)
+            };
+            let Some((from, to)) = pair else {
+                waiting.push(s);
+                continue;
+            };
+            if s.study.is_some() && from.id != s.case.origin {
+                waiting.push(s);
+                continue;
             }
+            free.retain(|d| d.id != from.id && d.id != to.id);
+            batch.push((s, from, to));
         }
+        if batch.is_empty() {
+            break;
+        }
+        let results =
+            futures_util::future::join_all(batch.into_iter().map(|(s, from, to)| async move {
+                permitted(&p.grant, from)?;
+                permitted(&p.grant, to)?;
+                if let Some(id) = begin(&s, from, to)?
+                    && investigate(scans, &p.grant, &s, &id, from, to)
+                        .await
+                        .is_err()
+                {
+                    halt(&id)?;
+                }
+                Ok::<_, anyhow::Error>(())
+            }))
+            .await;
+        for result in results {
+            result?
+        }
+        queue = waiting;
     }
     Ok(())
 }
@@ -1195,6 +1354,7 @@ pub(crate) async fn watch(scans: Arc<Refresh>, rows: Vec<Target>) {
             continue;
         };
         if !p.enabled
+            || !p.unmetered
             || p.grant.is_empty()
             || (grant == p.grant && tokio::time::Instant::now() < next)
         {
@@ -1307,10 +1467,11 @@ mod tests {
         assert!(!recovered(&db, &s.case, &s.task, WINDOW));
     }
     #[test]
-    fn pin_roles_hosts_and_rolling_budget() {
+    fn pin_roles_hosts_and_count_without_a_quota() {
         let mut rows = team();
         let mut p = State {
             enabled: true,
+            unmetered: true,
             grant: "example".into(),
             ..Default::default()
         };
@@ -1325,11 +1486,13 @@ mod tests {
         rows[1].alias = Some("different".into());
         assert!(!p.matches(&rows[1]));
         assert!(reserve_turn(&mut p, "old", &rows[2], 0).is_err());
-        for _ in 0..LIMIT_TURNS {
+        for _ in 0..100 {
             reserve_turn(&mut p, "example", &rows[2], 0).unwrap()
         }
-        assert!(reserve_turn(&mut p, "example", &rows[2], WINDOW - 1).is_err());
+        assert_eq!(p.requests(WINDOW - 1), 100);
+        assert!(reserve_turn(&mut p, "example", &rows[2], WINDOW - 1).is_ok());
         assert!(reserve_turn(&mut p, "example", &rows[2], WINDOW).is_ok());
+        assert_eq!(p.requests(WINDOW), 2);
         p.enabled = false;
         assert!(!p.matches(&rows[2]));
     }
@@ -1500,6 +1663,55 @@ mod tests {
             assert!(sample(&t, &live, WINDOW + 300).is_none());
             t.events.pop();
         }
+    }
+    #[test]
+    fn new_failure_can_continue_a_held_schedule_but_never_an_uncertain_attempt() {
+        let mut db = database();
+        let mut original = observations(&db, WINDOW).pop().unwrap();
+        original.case.stage = Stage::Hold;
+        let mut b = vec![];
+        ask(
+            &mut b,
+            &members(&team()),
+            "lab:main",
+            "linux:main",
+            Request {
+                project: original.project.clone(),
+                title: original.title.clone(),
+                task: Some(original.task.clone()),
+                text: "check".into(),
+            },
+        )
+        .unwrap();
+        b[0].events.push(Event {
+            actor: "linux:main".into(),
+            kind: Kind::Claim,
+            at: WINDOW,
+            text: "claimed".into(),
+            receipt: None,
+            evidence: None,
+        });
+        b[0].automation = Some(original.case.clone());
+        assert!(duplicate(&b, &original));
+        db.devices[0].schedules[0].jobs.as_mut().unwrap()[0].last_at =
+            Some(model::iso(WINDOW - 200));
+        let next = observations(&db, WINDOW).pop().unwrap();
+        assert!(repeat_schedule(&b[0], &next));
+        assert!(!duplicate(&b, &next));
+        b[0].automation.as_mut().unwrap().stage = Stage::Stopped;
+        assert!(duplicate(&b, &next));
+        b[0].automation.as_mut().unwrap().stage = Stage::Hold;
+        b[0].events.push(Event {
+            actor: HUMAN.into(),
+            kind: Kind::Note,
+            at: WINDOW,
+            text: "wait".into(),
+            receipt: None,
+            evidence: None,
+        });
+        assert!(duplicate(&b, &next));
+        assert_eq!(diagnosis(b"DELIVERY\n"), Some(Fault::Delivery));
+        assert!(diagnosis(b"unknown log contents").is_none());
     }
     #[test]
     fn generated_repair_passes_both_independent_suites() {

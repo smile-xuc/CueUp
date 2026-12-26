@@ -72,7 +72,7 @@ impl Drop for Home {
     }
 }
 #[test]
-fn explicit_limited_enrollment_is_private_revocable_and_bound_to_inventory() {
+fn explicit_enrollment_is_private_revocable_and_bound_to_inventory() {
     let home = Home::new();
     assert_eq!(home.autonomy(&["status"]).unwrap()["enabled"], false);
     for args in [
@@ -88,7 +88,8 @@ fn explicit_limited_enrollment_is_private_revocable_and_bound_to_inventory() {
         .autonomy(&["on", "lab", "portable", "--confirm"])
         .unwrap();
     assert_eq!(enabled["workers"].as_array().unwrap().len(), 2);
-    assert_eq!(enabled["remaining"], enabled["limit"]);
+    assert_eq!(enabled["requests24h"], 0);
+    assert!(enabled.get("limit").is_none() && enabled.get("remaining").is_none());
     assert_eq!(enabled["fault"], false);
     assert_eq!(
         fs::metadata(home.root().join("guide/cooperation.json"))
@@ -143,5 +144,29 @@ fn a_manual_message_cannot_create_or_retest_an_automatic_case() {
     let view = home.run(&["board", "list"], None).unwrap();
     assert_eq!(view["threads"].as_array().unwrap().len(), 1);
     assert!(view["threads"][0].get("automation").is_none());
-    assert_eq!(view["autonomy"]["remaining"], view["autonomy"]["limit"]);
+    assert_eq!(view["autonomy"]["requests24h"], 0);
+}
+
+#[test]
+fn previous_consent_is_not_silently_widened_and_usage_survives_renewal() {
+    let home = Home::new();
+    let grant = ["on", "lab", "portable", "--confirm"];
+    home.autonomy(&grant).unwrap();
+    let path = home.root().join("guide/cooperation.json");
+    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("unmetered");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    old["turns"] = json!(vec![now; 12]);
+    fs::write(&path, old.to_string()).unwrap();
+    let status = home.autonomy(&["status"]).unwrap();
+    assert_eq!(status["enabled"], false);
+    assert_eq!(status["renewalRequired"], true);
+    let new = home.autonomy(&grant).unwrap();
+    assert_eq!(new["enabled"], true);
+    assert_eq!(new["requests24h"], 12);
+    assert_eq!(new["renewalRequired"], false);
+    assert!(new.get("remaining").is_none());
 }

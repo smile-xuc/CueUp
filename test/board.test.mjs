@@ -67,3 +67,50 @@ test('自动检查暂停时提醒用户，区分候选与生产恢复，人工�
   assert.equal(board.stateName(returned),'需补充')
   assert.equal(board.attention(returned),true)
 })
+
+test('团队发现单独展示，保留复核意见，归档前后均不占用人工待办',()=>{
+  for(const stage of ['insight','inconclusive']){
+    const t=structuredClone(threads[0])
+    t.automation={stage}
+    assert.deepEqual(board.sections([t]).insights,[t])
+    assert.equal(board.attention(t),false)
+    assert.equal(board.network([t])[0].review,0)
+    t.events.push({actor:'human',kind:'approve',at:Date.now()})
+    assert.deepEqual(board.sections([t]).done,[t])
+    assert.equal(board.sections([t]).insights.length,0)
+  }
+})
+
+test('定时故障只返回匹配同次运行的类别，隐藏原文并拒绝重名',async()=>{
+  const {spawnSync}=await import('node:child_process')
+  const probe=readFileSync(new URL('../src/board/diagnose.py',import.meta.url),'utf8')
+  const checks=`
+import hashlib, json
+from unittest.mock import patch
+from types import SimpleNamespace
+SOURCE = ".openclaw"
+WHEN = 1700000000
+TITLE_HASH = hashlib.sha256(b"example").hexdigest()[:32]
+class Fake:
+    def __truediv__(self, part): return self
+    def is_file(self): return True
+    def is_symlink(self): return False
+    def stat(self): return SimpleNamespace(st_size=1000)
+    def read_bytes(self): return json.dumps({"jobs": entries}).encode()
+job = {"name":"example","enabled":True,"state":{"lastStatus":"error","lastRunAtMs":WHEN*1000+25,"lastError":"test delivery failure with private details"}}
+entries=[job]
+with patch("pathlib.Path.home",return_value=Fake()):
+    exec(PROBE)
+    entries.append(job)
+    assert diagnose()=="UNKNOWN"
+    entries.pop()
+    WHEN += 1
+    assert diagnose()=="UNKNOWN"
+    SOURCE = ".hermes"
+    entries=[{"name":"example","enabled":True,"last_run_at":"2023-11-14T22:13:21Z","last_status":"error","last_error":"connection failure with private details"}]
+    assert diagnose()=="CONNECTION"
+`
+  const result=spawnSync('python3',['-I','-B','-c','PROBE='+JSON.stringify(probe)+checks],{encoding:'utf8'})
+  assert.equal(result.status,0,result.stderr)
+  assert.equal(result.stdout.trim(),'DELIVERY')
+})

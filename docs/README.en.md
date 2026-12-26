@@ -10,11 +10,15 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ![Team overview with synthetic devices and schedules](overview.png)
 
-## Current development build · v0.3.0-dev.20
+## Current development build · v0.3.0-dev.21
 
 **The manager detects a problem, two workers investigate, and you review the outcome.** With [agent cooperation](#agent-cooperation) enabled, CueUp keeps the original failure, both agents’ replies and the test results in one thread. Follow progress on the [local board](http://127.0.0.1:4178/#board) or open **收件箱** (Inbox) for decisions.
 
 For example, a read-only sync request times out. A Linux Codex CLI worker can propose a retry strategy and a Hermes worker can check it independently. Review the candidate code, sample count and test results. If a later sync succeeds, CueUp records that recovery separately from the simulation.
+
+**[团队发现 (Team findings)](board.md#团队发现)** can surface opportunities even when nothing fails. Suppose two routes in the same project have median response times of 18 and 9 seconds in the first half of the sample. One worker picks the median for comparison. A second checks the later data and finds a gap of just one second. The board marks the finding **待观察** (inconclusive). Keep the current assignments and try the same input on both routes.
+
+When several jobs on one host are due in the same minute, workers can also simulate staggering their starts. Reading or archiving a finding leaves schedules and routing untouched and adds nothing to your inbox.
 
 ### Workspace
 
@@ -95,10 +99,11 @@ After checking SSH access to the workers, open a second terminal on the manager.
 ./target/release/cueup autonomy status
 ```
 
-While the manager runs, it checks for problems about every five minutes, even after the browser closes. Each scan handles up to two new incidents. Across the team, up to 12 automatic model requests are allowed per rolling 24 hours, including failed attempts. Run `./target/release/cueup autonomy off` to stop new requests. Work already in progress can finish.
+While the manager runs, it checks for problems about every five minutes, even after the browser closes. CueUp imposes no daily request quota or per-scan case cap. Idle pairs can work concurrently. The rolling 24-hour counter includes failed attempts and is for visibility only. Model provider charges and limits still apply. When upgrading from dev.20, run the enrollment command again to authorize proactive studies and ongoing calls without a quota. Run `./target/release/cueup autonomy off` to stop new requests. Work already in progress can finish.
 
 | Board status | What to review |
 | --- | --- |
+| 团队发现 | Compare the two sample periods or inspect a proposed schedule change. Check whether the reviewer could reproduce the finding. |
 | 候选待验收 | Two workers have tested a bounded retry strategy for read-only requests. Accepting it closes the discussion without deploying code. |
 | 恢复待验收 | Two consecutive checks indicate recovery. A job or monitor lane needs a later successful run from the same source. |
 | 需确认 or 已暂停 | Review missing evidence and proposed next steps. Upgrades, production changes and retries with side effects require separate authorization. |
