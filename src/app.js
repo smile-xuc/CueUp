@@ -3,7 +3,9 @@
   const $ = id => document.getElementById(id)
   const { display, scheduleNames, scheduleRows, scheduleSummary, summary, filter, state, source, check, channels, signals, activityRows } = window.Desk
   const data = JSON.parse($('data').textContent)
-  const openBoardOnLoad=location.hash==='#board'
+  const boardLink=()=>/^#board\/([a-f0-9]{32})$/.exec(location.hash)?.[1]
+  const openThreadOnLoad=boardLink()
+  const openBoardOnLoad=location.hash==='#board',openInboxOnLoad=location.hash==='#inbox'
   const live = data.live === true && location.protocol === 'http:'
   if(live){
     const mode=$('deskVersion')
@@ -1172,7 +1174,7 @@
     const stats = summary(db,runs), hardware = tab==='devices'
     for(const id of views)if(id!=='overview')$(id).setAttribute('aria-pressed',String(tab===id))
     const path=tab==='projects'&&workView==='attention'?'attention':tab==='schedules'&&handoffOpen?'migration':tab==='schedules'&&$('condition').value==='error'?'failures':tab
-    if(live && (location.hash || tab!=='overview') && location.hash!=='#'+path)history.replaceState(history.state,'','#'+path)
+    if(live && !(boardLink()&&$('board').open) && (location.hash || tab!=='overview') && location.hash!=='#'+path)history.replaceState(history.state,'','#'+path)
     $('refresh').hidden=!live
     $('timer').hidden=!live
     $('notice').hidden=true
@@ -1338,7 +1340,9 @@
   if(live){
     window.addEventListener('hashchange',()=>{
       const target=location.hash.slice(1)
-      if(target==='board'&&!document.querySelector('dialog[open]'))$('openBoard').click()
+      if(boardLink()&&!document.querySelector('dialog[open]'))bench.openThread(boardLink())
+      else if(target==='board'&&!document.querySelector('dialog[open]'))$('openBoard').click()
+      else if(target==='inbox'&&!document.querySelector('dialog[open]'))$('inbox').click()
       else if(target==='attention')showWork('attention')
       else if(target==='migration')showSchedules('','','','',true)
       else if(target==='failures')showSchedules('error')
@@ -1393,5 +1397,7 @@
     } finally {event.target.value=''}
   }
   render()
-  if(openBoardOnLoad&&!$('openBoard').hidden)$('openBoard').click()
+  if(openInboxOnLoad)$('inbox').click()
+  if(live&&openThreadOnLoad)bench.openThread(openThreadOnLoad)
+  else if(openBoardOnLoad&&!$('openBoard').hidden)$('openBoard').click()
 })()

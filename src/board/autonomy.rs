@@ -1,6 +1,8 @@
 //! Finite, explicitly enrolled cooperation. Only the in-process scanner can
 //! construct a Signal. No text from an HTTP request, title or reply is executable.
+pub(crate) mod conversation;
 mod explore;
+mod repair;
 pub(crate) mod research;
 use super::*;
 use crate::{
@@ -30,6 +32,10 @@ struct State {
     enabled: bool,
     // A previous grant only covered metered diagnostics.
     unmetered: bool,
+    repair: bool,
+    conversation: i64,
+    policies: BTreeMap<String, repair::Policy>,
+    fixes: BTreeMap<String, repair::Outcome>,
     grant: String,
     workers: BTreeMap<String, String>,
     replies: BTreeMap<String, i64>,
@@ -66,8 +72,50 @@ impl State {
 pub(crate) fn configure(opts: &[&str]) -> Result<Value> {
     match opts {
         ["status"] => {}
+        ["conversation", "on", "--confirm"] => {
+            let rows = config::load()?;
+            store::edit(STATE, |p: &mut State| {
+                ensure!(
+                    p.enabled
+                        && p.unmetered
+                        && !p.grant.is_empty()
+                        && p.workers.len() >= 2
+                        && rows.iter().filter(|r| p.matches(r)).count() == p.workers.len()
+                );
+                if p.conversation == 0 {
+                    p.conversation = now();
+                }
+                Ok(())
+            })?;
+        }
+        ["conversation", "off"] => store::edit(STATE, |p: &mut State| {
+            p.conversation = 0;
+            Ok(())
+        })?,
+        ["repair", "on", "--confirm"] => {
+            let rows = config::load()?;
+            store::edit(STATE, |p: &mut State| {
+                ensure!(
+                    p.enabled
+                        && p.unmetered
+                        && !p.grant.is_empty()
+                        && p.workers.len() >= 2
+                        && rows.iter().filter(|r| p.matches(r)).count() == p.workers.len()
+                );
+                p.repair = true;
+                Ok(())
+            })?;
+        }
+        ["repair", "off"] => store::edit(STATE, |p: &mut State| {
+            p.repair = false;
+            p.policies.clear();
+            Ok(())
+        })?,
         ["off"] => store::edit(STATE, |p: &mut State| {
+            p.repair = false;
+            p.policies.clear();
             p.enabled = false;
+            p.conversation = 0;
             p.grant.clear();
             Ok(())
         })?,
@@ -88,7 +136,11 @@ pub(crate) fn configure(opts: &[&str]) -> Result<Value> {
             }
             store::edit(STATE, |p: &mut State| {
                 if p.workers != workers {
-                    p.replies.clear()
+                    p.conversation = 0;
+                    p.replies.clear();
+                    p.fixes.clear();
+                    p.policies.clear();
+                    p.repair = false;
                 }
                 p.enabled = true;
                 p.unmetered = true;
@@ -99,7 +151,9 @@ pub(crate) fn configure(opts: &[&str]) -> Result<Value> {
                 Ok(())
             })?;
         }
-        _ => bail!("expected on <workers> --confirm, off, or status"),
+        _ => bail!(
+            "expected on <workers> --confirm, off, repair|conversation on --confirm, repair|conversation off, or status"
+        ),
     }
     Ok(status())
 }
@@ -111,10 +165,10 @@ pub(super) fn status() -> Value {
     let workers: Vec<_> = rows
         .iter()
         .filter(|r| p.matches(r))
-        .map(|r| json!({"id":r.id,"repliedAt":p.replies.get(&r.id)}))
+        .map(|r| json!({"id":r.id,"repliedAt":p.replies.get(&r.id),"lastRepair":p.fixes.get(&r.id),"policyCase":p.policies.get(&r.id).map(|v|&v.key)}))
         .collect();
     let active = p.enabled && p.unmetered;
-    json!({"enabled":active,"renewalRequired":p.enabled && !p.unmetered,
+    json!({"enabled":active,"repairEnabled":active && p.repair,"conversationEnabled":active && p.conversation>0,"renewalRequired":p.enabled && !p.unmetered,
         "fault":active && (p.fault || workers.len()!=p.workers.len()),"workers":workers,
         "last":p.last,"interval":PERIOD,"requests24h":p.requests(now())})
 }
@@ -136,8 +190,10 @@ enum Fault {
     Timeout,
     Limit,
     Auth,
+    AuthLocked,
     Network,
     Invalid,
+    Unspecified,
     Service,
     Connection,
     Collector,
@@ -153,8 +209,10 @@ impl Fault {
             Self::Timeout => "调用超时",
             Self::Limit => "请求受到限流",
             Self::Auth => "认证失败",
+            Self::AuthLocked => "认证失败，当前账号也无权修改这项计划",
             Self::Network => "网络请求失败",
             Self::Invalid => "返回格式异常",
+            Self::Unspecified => "调用失败，原因未记录",
             Self::Service => "家庭服务连接异常",
             Self::Connection => "设备连接异常",
             Self::Delivery => "投递失败",
@@ -187,9 +245,20 @@ pub(super) struct Case {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     patch: Option<Repair>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    assessment: Option<repair::Assessment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     recovered_at: Option<i64>,
 }
 impl Case {
+    // Older cases only carry the display label and the stable source key.
+    // Return a lane to the inbox only if both the task and the lane match.
+    pub(super) fn lane<'a>(&self, task: &str, title: &'a str) -> Option<&'a str> {
+        let (code, _) = title.split_once(" · ")?;
+        (hash(&format!("{task}:{code}")) == self.source).then_some(code)
+    }
+    pub(super) fn recovery_time(&self) -> i64 {
+        self.recovered_at.unwrap_or_default()
+    }
     pub(super) fn artifact(&self) -> Option<String> {
         self.patch.as_ref().filter(|p| p.valid()).map(Repair::code)
     }
@@ -205,6 +274,9 @@ impl Case {
                 && t.from.ends_with(":main")
                 && t.to.ends_with(":main")
         );
+        if let Some(a) = &self.assessment {
+            ensure!(a.valid(self));
+        }
         if let Some(a) = &self.patch {
             ensure!(
                 a.valid() && matches!(self.stage, Stage::Tested | Stage::Hold | Stage::Recovered)
@@ -251,6 +323,7 @@ fn signal(
             fault,
             stage: Stage::Working,
             patch: None,
+            assessment: None,
             recovered_at: None,
         },
         title: if summary(title) {
@@ -345,7 +418,8 @@ fn observations(db: &Snapshot, time: i64) -> Vec<Signal> {
                 Some("auth") => Fault::Auth,
                 Some("rate_limit") => Fault::Limit,
                 Some("network") => Fault::Network,
-                _ => Fault::Invalid,
+                Some("invalid_json") => Fault::Invalid,
+                _ => Fault::Unspecified,
             };
             let mut s = signal(
                 &r.device,
@@ -401,9 +475,14 @@ fn problems(live: &Live, rows: &[Target], time: i64) -> Vec<Signal> {
                 Fault::Connection
             }
         } else if c.failed
-            || d.schedules.iter().any(|g| g.jobs.is_none())
+            || d.activity
+                .as_ref()
+                .is_some_and(|a| a.as_ref().is_none_or(|x| x.stale))
+            || d.schedules.iter().any(|g| g.stale || g.jobs.is_none())
             || live.snapshot.runs.iter().any(|r| {
-                r.device == d.id && r.source == "monitor" && matches!(r.metrics, Some(None))
+                r.device == d.id
+                    && r.source == "monitor"
+                    && (r.state == "stale" || matches!(r.metrics, Some(None)))
             })
         {
             Fault::Collector
@@ -503,40 +582,61 @@ fn diagnosis(value: &[u8]) -> Option<Fault> {
         "RATE" => Some(Fault::Limit),
         "TIMEOUT" => Some(Fault::Timeout),
         "AUTH" => Some(Fault::Auth),
+        "AUTH_LOCKED" => Some(Fault::AuthLocked),
         "DELIVERY" => Some(Fault::Delivery),
         "FORMAT" => Some(Fault::Invalid),
         _ => None,
     }
 }
-fn question(fault: Fault, proof: Option<&Proof>, detail: Option<Fault>) -> String {
+// Only the selected action and CueUp's own checks cross the handoff. An
+// agent's prose and the owner's comments never become another agent's input.
+fn question(fault: Fault, review: Option<(Action, &Proof)>, detail: Option<Fault>) -> String {
     let network = matches!(detail, Some(Fault::Network | Fault::Timeout | Fault::Limit));
-    let scope = match proof {
-        Some(Proof::Recovered) => {
-            "复核方。已重新读取两次真实状态，均已恢复。确认复查充分用 accept，否则 hold。"
-        }
-        Some(Proof::Tested(_)) => {
-            "复核方。两台机器已分别通过隔离退避策略的故障注入测试和 2400 组时限模拟。只判断该函数是否可进入人工评审。未更改生产，也没有原问题已恢复的证据。认可候选用 accept，有具体风险用 hold。"
-        }
-        Some(Proof::Blocked) => "复核方。复查仍失败或无授权更改来源。用 hold，给出下一项安全检查。",
-        None if matches!(fault, Fault::Timeout | Fault::Limit | Fault::Network) || network => {
-            "接手方。优先选择 backoff 为只读请求构建隔离的有限退避策略；只复查用 recheck；需人工用 hold。不得重跑原任务。"
-        }
-        None => "接手方。安全复查用 recheck，需升级、写入或改权限用 hold。不得重跑原任务。",
-    };
     let cause = detail
-        .map(|f| {
-            format!(
-                "，同次执行的错误类别为{}，请给出有针对性的下一步建议",
-                f.label()
-            )
-        })
+        .map(|f| format!("同次执行的记录显示{}。", f.label()))
         .unwrap_or_default();
+    let role = if let Some((plan, proof)) = review {
+        let choice = match plan {
+            Action::Recheck => "同事建议重新读取状态。",
+            Action::Backoff => "同事建议给只读请求增加有限重试。",
+            Action::Hold => "同事建议先暂停，避免改动原任务。",
+            _ => "同事没有给出可用的排查步骤。",
+        };
+        let evidence = match proof {
+            Proof::Recovered => "CueUp 连续两次读到正常状态。证据充分用 accept，仍有疑问用 hold。",
+            Proof::Tested(_) => {
+                "两台机器已通过隔离故障测试和 2400 组时限模拟。没有部署，也没证据表明原任务已恢复。只判断间隔是否适合 CueUp 只读采集，适合用 accept，有风险用 hold。"
+            }
+            Proof::Blocked => "CueUp 复查后仍无法确认恢复。用 hold，指出还缺哪条记录、要核对什么。",
+        };
+        format!(
+            "你是复核人。{choice}{evidence}直接回复同事，结合检查结果解释你同意什么或还担心什么。"
+        )
+    } else {
+        let action = if matches!(fault, Fault::Timeout | Fault::Limit | Fault::Network) || network {
+            "可选 backoff 在隔离环境测试只读请求的有限重试方案，或选 recheck 复查状态，需人工介入用 hold。"
+        } else {
+            "安全复查用 recheck，需升级、写入或改权限用 hold。"
+        };
+        format!("你先接手。{action}告诉同事你看到了什么、打算先查哪一步以及为什么。")
+    };
     format!(
-        "CueUp 内部诊断，{}{}。{} 不调用工具、不执行命令、不修改任何文件或外发消息。仅回复一个 JSON 对象，action 为英文小写，note 是一句不超过四十字的中文建议。不要声称已修复，不含路径、地址或凭据。格式示例 {{\"action\":\"hold\",\"note\":\"请核对来源配置。\"}}",
-        fault.label(),
-        cause,
-        scope
+        "CueUp 报告{}。{cause}{role}用口语，具体简短，不重复套话。只能根据给出的事实判断，未知原因不要猜。不要假称看过日志、执行过检查或完成修复。不得调用工具、执行命令、写文件、重跑任务或外发。只答一个 JSON 对象，action 用指定的英文小写，note 写一到两句中文，总共不超过六十字，不含路径、地址、凭据。格式 {{\"action\":\"...\",\"note\":\"...\"}}",
+        fault.label()
     )
+}
+
+fn check_result(proof: &Proof, plan: Action) -> &'static str {
+    match (proof, plan) {
+        (Proof::Recovered, _) => "我连续查了两次，原来的异常都没有再出现。还要等另一台设备复核。",
+        (Proof::Tested(_), _) => {
+            "另一台设备又做了 2400 组模拟，没有发现超时或重复写入。方案还没有用到原任务上。"
+        }
+        (Proof::Blocked, Action::Backoff) => {
+            "我重新读取了状态，没能确认恢复。现有证据不够，暂时没有测试重试方案。"
+        }
+        (Proof::Blocked, _) => "我重新读取了状态，还没有足够证据确认恢复。我没有重跑原任务。",
+    }
 }
 fn reserve_turn(p: &mut State, grant: &str, row: &Target, time: i64) -> Result<()> {
     ensure!(p.grant == grant && p.matches(row));
@@ -548,10 +648,10 @@ async fn consult(
     grant: &str,
     r: &Target,
     s: &Signal,
-    proof: Option<&Proof>,
+    review: Option<(Action, &Proof)>,
     detail: Option<Fault>,
 ) -> Result<(Answer, String)> {
-    let mut prompt = question(s.case.fault, proof, detail);
+    let mut prompt = question(s.case.fault, review, detail);
     if !s.samples.is_empty() {
         let stats = Repair::build(s);
         prompt.push_str(&format!(
@@ -559,7 +659,7 @@ async fn consult(
             stats.samples, stats.timeouts
         ));
     }
-    if let Some(Proof::Tested(a)) = proof {
+    if let Some((_, Proof::Tested(a))) = review {
         prompt.push_str(&format!(
             " 候选最多 {} 次尝试，初始退避 {} 毫秒，超过剩余时限即停止。",
             a.attempts, a.base_ms
@@ -702,14 +802,21 @@ fn recovered(snapshot: &Snapshot, case: &Case, task: &str, time: i64) -> bool {
         Fault::Timing | Fault::Collision => false,
         Fault::Connection | Fault::Service => d.check != "unknown",
         Fault::Collector => {
-            d.schedules
+            d.activity.as_ref().is_none_or(|a| {
+                a.as_ref()
+                    .is_some_and(|x| !x.stale && fresh(&x.as_of, time))
+            }) && d
+                .schedules
                 .iter()
                 .all(|g| !g.stale && g.jobs.is_some() && fresh(&g.as_of, time))
                 && snapshot
                     .runs
                     .iter()
                     .filter(|r| r.device == d.id && r.source == "monitor")
-                    .all(|r| matches!(&r.metrics,Some(Some(m)) if fresh(&m.as_of,time)))
+                    .all(|r| {
+                        r.state != "stale"
+                            && matches!(&r.metrics,Some(Some(m)) if fresh(&m.as_of,time))
+                    })
         }
         Fault::Schedule | Fault::Update => d
             .schedules
@@ -722,7 +829,13 @@ fn recovered(snapshot: &Snapshot, case: &Case, task: &str, time: i64) -> bool {
                         && j.last_at
                             .as_deref()
                             .and_then(|t| stamp(t).ok())
-                            .is_some_and(|t| t > case.failure_at && t <= time)
+                            .is_some_and(|t| {
+                                t > case
+                                    .assessment
+                                    .as_ref()
+                                    .map_or(case.failure_at, |a| a.failure_at)
+                                    && t <= time
+                            })
                         && g.jobs
                             .iter()
                             .flatten()
@@ -781,7 +894,9 @@ fn sample(t: &Thread, live: &Live, time: i64) -> Option<i64> {
     if c.recovered_at.is_some()
         || !matches!(
             (c.stage, phase),
-            (Stage::Hold, Kind::Claim) | (Stage::Tested, Kind::Submit)
+            (Stage::Hold, Kind::Claim)
+                | (Stage::Tested, Kind::Submit)
+                | (Stage::Stopped, Kind::Ask | Kind::Claim)
         )
     {
         return None;
@@ -805,13 +920,15 @@ fn confirmation(previous: &Readings, current: &Readings, t: &Thread) -> Option<i
 fn add_recovery(t: &mut Thread, at: i64) -> Result<()> {
     let c = t.automation.as_mut().context("manual")?;
     c.recovered_at = Some(at);
+    // Recovery of a monitored source says nothing about a lost reply.
+    // Preserve Stopped, including its original requester and execution history.
     if c.stage == Stage::Hold {
         c.stage = Stage::Recovered;
         t.events.push(Event {
             actor: t.to.clone(),
             kind: Kind::Submit,
             at,
-            text: "后续巡检已观察到来源恢复，待人工验收。".into(),
+            text: "连续两轮复查正常，已归入团队结果。".into(),
             receipt: None,
             evidence: Some(
                 "同一来源连续两轮检查正常。未重跑原任务或部署变更，无法据此归因于修复候选。".into(),
@@ -867,7 +984,7 @@ fn repeat_schedule(t: &Thread, s: &Signal) -> bool {
             && c.source == s.case.source
             && c.fault == s.case.fault
             && c.origin == s.case.origin
-            && s.case.failure_at > c.failure_at
+            && s.case.failure_at > c.assessment.as_ref().map_or(c.failure_at, |a| a.failure_at)
             && t.events.iter().all(|e| e.actor != HUMAN)
             && t.events
                 .iter()
@@ -883,13 +1000,17 @@ fn duplicate(board: &Board, s: &Signal) -> bool {
                 return true;
             }
             if c.source != s.case.source
-                || t.events.last().is_some_and(|e| e.kind == Kind::Approve)
+                || t.events.iter().any(|e| e.kind == Kind::Approve)
                 || repeat_schedule(t, s)
             {
                 return false;
             }
             if s.study.is_some() && matches!(c.stage, Stage::Insight | Stage::Inconclusive) {
                 return false;
+            }
+            // An interrupted dispatch must never be reopened by recovery alone.
+            if c.stage == Stage::Stopped {
+                return true;
             }
             let recovered = c.recovered_at.or_else(|| {
                 (c.stage == Stage::Recovered)
@@ -937,7 +1058,7 @@ fn begin(s: &Signal, from: &Target, to: &Target) -> Result<Option<String>> {
                     study.description()
                 } else {
                     format!(
-                        "自动巡检发现{}。请检查原因，限只读复查与隔离修复。",
+                        "我发现{}。请先看看能查到什么，先别改原任务。",
                         s.case.fault.label()
                     )
                 },
@@ -1029,37 +1150,18 @@ async fn investigate(
     if let Some(study) = &s.study {
         return explore::collaborate(study, grant, id, from, to).await;
     }
-    let detail = if let Some(key) = &s.job_hash
-        && from.id == s.case.origin
-        && from.schedules == Some(true)
-        && matches!(from.profile, Profile::Hermes | Profile::OpenClaw)
-    {
-        let source = if from.profile == Profile::Hermes {
-            ".hermes"
-        } else {
-            ".openclaw"
-        };
-        let code = format!(
-            "SOURCE = '{source}'\nWHEN = {}\nTITLE_HASH = '{key}'\n{}",
-            s.case.failure_at / 1000,
-            include_str!("diagnose.py")
-        );
-        diagnosis(&python(grant, from, &code).await?)
-    } else {
-        None
-    };
+    let detail = repair::inspect(grant, from, s).await?;
     let connection = matches!(detail, Some(Fault::Network | Fault::Timeout | Fault::Limit));
     if let Some(category) = detail {
-        record(
-            id,
-            Kind::Note,
-            &format!(
-                "原机匹配到同一次失败记录，错误类别为{}。未重跑原计划。",
-                category.label()
-            ),
-            None,
-            None,
-        )?;
+        store::edit(FILE, |b: &mut Board| {
+            let t = b.iter_mut().find(|t| t.id == id).context("missing")?;
+            ensure!(
+                t.automation
+                    .as_ref()
+                    .is_some_and(|c| c.stage == Stage::Working && c.key == s.case.key)
+            );
+            repair::annotate(t, s.case.failure_at, category)
+        })?;
     }
     let (plan, ticket) = consult(grant, to, s, None, detail).await?;
     record(id, Kind::Claim, &plan.note, Some(ticket), None)?;
@@ -1111,20 +1213,30 @@ async fn investigate(
     } else {
         Proof::Blocked
     };
-    if matches!(proof, Proof::Tested(_)) {
-        record(
-            id,
-            Kind::Note,
-            "另一台工作机已完成 2400 组时限模拟，未发现超预算的等待或写入重试。仅为模拟结果。",
-            None,
-            None,
-        )?;
-    }
-    let (verdict, ticket) = consult(grant, from, s, Some(&proof), detail).await?;
+    record(
+        id,
+        Kind::Note,
+        check_result(&proof, plan.action),
+        None,
+        None,
+    )?;
+    let (verdict, ticket) = consult(grant, from, s, Some((plan.action, &proof)), detail).await?;
     record(id, Kind::Note, &verdict.note, Some(ticket), None)?;
-    let result = agree(proof, verdict.action);
+    let mut result = agree(proof, verdict.action);
+    let installed = result.0 == Stage::Tested
+        && match &result.1 {
+            Some(patch) => repair::install(grant, s, patch)?,
+            None => false,
+        };
+    if installed {
+        result.2=Some("两台工作机完成故障测试与 2400 组时限模拟。已为这台设备启用采集重试，原任务仍需成功记录。".into());
+    }
     let (kind, text) = match result.0 {
-        Stage::Recovered => (Kind::Submit, "重新采集已恢复，待核对原结果。"),
+        Stage::Recovered => (Kind::Submit, "两次复查均正常，原任务没有重跑。"),
+        Stage::Tested if installed => (
+            Kind::Submit,
+            "我已把验证过的等待间隔用在 CueUp 读取这台设备的状态上。原任务按原计划运行，我会继续核对结果。",
+        ),
         Stage::Tested => (
             Kind::Submit,
             "隔离修复候选已通过双机测试。通过复核只验收候选，不会改动原系统。",
@@ -1135,7 +1247,7 @@ async fn investigate(
         ),
         _ => (
             Kind::Note,
-            "仍缺少恢复证据，已暂停。更改配置、重跑有副作用的计划或更新软件，需要另行确认。",
+            "这次检查还不能确认恢复。我会继续查看后续运行记录，没有重跑原任务。",
         ),
     };
     record(id, kind, text, None, Some(result))
@@ -1199,10 +1311,9 @@ pub(crate) async fn retest(
     Ok(json!({"reviewed":true}))
 }
 fn retryable(t: &Thread) -> bool {
-    matches!(
-        t.automation.as_ref().map(|c| c.stage),
-        Some(Stage::Stopped | Stage::Hold)
-    ) || t
+    t.automation.as_ref().is_some_and(|c| {
+        matches!(c.stage, Stage::Stopped | Stage::Hold) && c.recovered_at.is_none()
+    }) || t
         .events
         .iter()
         .rev()
@@ -1228,7 +1339,9 @@ fn choose<'a>(workers: &[&'a Target], s: &Signal, n: usize) -> Option<(&'a Targe
         Fault::Timing => Profile::Linux,
         Fault::Collision => Profile::Hermes,
         Fault::Update | Fault::Schedule => Profile::OpenClaw,
-        Fault::Timeout | Fault::Network | Fault::Limit | Fault::Invalid => Profile::Linux,
+        Fault::Timeout | Fault::Network | Fault::Limit | Fault::Invalid | Fault::Unspecified => {
+            Profile::Linux
+        }
         _ => Profile::Hermes,
     };
     let to = others
@@ -1289,10 +1402,16 @@ async fn cycle(
         enrolled.len() >= 2 && enrolled.len() == p.workers.len() && hosts.len() == enrolled.len()
     );
     survey(scans, rows, p).await?;
+    if p.repair {
+        repair::heal(scans, p, &enrolled).await?;
+    }
     let live = scans.read();
     let board = read()?;
     follow_up(&board, &live, rows, p, readings)?;
     let mut queue = problems(&live, rows, now());
+    if p.repair {
+        repair::catch_up(scans, p, rows, &board, &queue).await?;
+    }
     queue.extend(explore::discover(&live, &enrolled, now()));
     queue.retain(|s| {
         !duplicate(&board, s)
@@ -1471,6 +1590,15 @@ mod tests {
             "lanes":[{"code":"A1","calls":1,"failed":1,"lastInputAt":null,"events":[e]}]}}])).unwrap();
         let s = observations(&db, WINDOW).pop().unwrap();
         assert_eq!(s.samples, [(800, true)]);
+        assert_eq!(s.case.lane(&s.task, &s.title), Some("A1"));
+        assert_eq!(s.case.lane("other", &s.title), None);
+        assert_eq!(s.case.lane(&s.task, "A2 · 调用超时"), None);
+        let mut unknown = serde_json::to_value(&db).unwrap();
+        unknown["runs"][0]["metrics"]["lanes"][0]["events"][0]["reason"] = json!("unknown");
+        let undefined = observations(&serde_json::from_value(unknown).unwrap(), WINDOW)
+            .pop()
+            .unwrap();
+        assert_eq!(undefined.case.fault, Fault::Unspecified);
         e["state"] = json!("ok");
         e["startedAt"] = json!(model::iso(WINDOW - 200));
         e["finishedAt"] = json!(model::iso(WINDOW));
@@ -1527,6 +1655,37 @@ mod tests {
         assert_eq!(p.requests(WINDOW), 2);
         p.enabled = false;
         assert!(!p.matches(&rows[2]));
+    }
+    #[test]
+    fn reviewer_gets_the_selected_step_and_observation_without_forwarding_prose() {
+        let first = question(Fault::Unspecified, None, None);
+        assert!(first.contains("原因未记录") && !first.contains("返回格式异常"));
+        let follow = question(
+            Fault::Unspecified,
+            Some((Action::Recheck, &Proof::Blocked)),
+            None,
+        );
+        assert!(follow.contains("同事建议重新读取状态") && follow.contains("无法确认恢复"));
+        assert!(!follow.contains("用 accept"));
+        let recovered = question(
+            Fault::Schedule,
+            Some((Action::Hold, &Proof::Recovered)),
+            Some(Fault::Delivery),
+        );
+        assert!(recovered.contains("投递失败") && recovered.contains("同事建议先暂停"));
+        for (proof, step, expected) in [
+            (Proof::Blocked, Action::Recheck, "没有重跑"),
+            (Proof::Blocked, Action::Backoff, "没有测试"),
+            (Proof::Recovered, Action::Hold, "连续查了两次"),
+            (
+                Proof::Tested(Repair::build(&observations(&database(), WINDOW)[0])),
+                Action::Backoff,
+                "模拟",
+            ),
+        ] {
+            let text = check_result(&proof, step);
+            assert!(summary(text) && text.contains(expected));
+        }
     }
     #[test]
     fn separated_workers_and_no_model_authority() {
@@ -1625,6 +1784,7 @@ mod tests {
         let mut s = observations(&db, WINDOW).pop().unwrap();
         s.case.stage = Stage::Hold;
         let mut t = Thread {
+            followups: vec![],
             article: None,
             id: hash("thread"),
             project: s.project,
@@ -1671,6 +1831,17 @@ mod tests {
             sample(&t, &live, WINDOW + 200).unwrap(),
         )]);
         let at = confirmation(&before, &after, &t).unwrap();
+        let mut stopped: Thread = serde_json::from_value(json!(&t)).unwrap();
+        stopped.automation.as_mut().unwrap().stage = Stage::Stopped;
+        assert!(retryable(&stopped));
+        assert_eq!(sample(&stopped, &live, WINDOW + 200), Some(at));
+        add_recovery(&mut stopped, at).unwrap();
+        assert_eq!(stopped.latest_at(), at);
+        assert_eq!(stopped.automation.as_ref().unwrap().stage, Stage::Stopped);
+        assert_eq!(stopped.events.len(), 2);
+        assert_eq!(stopped.events.last().unwrap().kind, Kind::Claim);
+        assert!(!retryable(&stopped));
+        assert!(sample(&stopped, &live, WINDOW + 200).is_none());
         add_recovery(&mut t, at).unwrap();
         assert_eq!(t.events.last().unwrap().kind, Kind::Submit);
         assert!(confirmation(&before, &after, &t).is_none());

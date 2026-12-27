@@ -211,10 +211,9 @@
     if(active)Array.from(next.querySelectorAll('button')).find(b=>b.dataset.ref===active)?.focus({preventScroll:true})
     $('inboxCount').textContent=String(queue.length)
     $('inboxCount').hidden=!queue.length
-    $('inbox').setAttribute('aria-label',queue.length?'收件箱，'+queue.length+' 项':'收件箱')
+    $('inbox').setAttribute('aria-label',queue.length?'收件箱，'+queue.length+' 项待我处理':'收件箱')
   }
-  const queueItems=()=>[...board.reviewItems(),...tasks.buckets().all.map(t=>({title:t.title,sub:[t.d.name,t.bot,t.label].filter(Boolean).join(' · '),
-    bad:t.status==='attention',action:()=>tasks.open(t.id)}))]
+  const queueItems=()=>board.reviewItems()
   function renderSummary(){
     const stats=$('mapStats')
     stats.replaceChildren()
@@ -452,7 +451,7 @@
   }
   function markSelection(){
     const focus=dialogue.scope()
-    if(drawer===showInbox)$('inbox').setAttribute('aria-current','true')
+    if($('board').open&&$('board').dataset.mode==='inbox')$('inbox').setAttribute('aria-current','true')
     else $('inbox').removeAttribute('aria-current')
     for(const el of document.querySelectorAll('button[data-device]')){
       const match=focus.id===el.dataset.device
@@ -579,41 +578,11 @@
     }
     const staleData=all.some(stale)
     group('收件箱',queue,4,showInbox,attentionLink,staleData?'有设备待刷新':'暂无待处理事项')
+    const {results,recovered}=board.mail()
+    if(results.length)body.append(rowLink(recovered?'团队已核实 '+recovered+' 项恢复':'团队结果','最新 · '+results[0].thread.title,()=>board.openInbox('results'),'check'))
     group('执行中',jobs('running'),3,()=>showJobs('running'),jobLink,staleData?'有设备待刷新':'暂无已确认的运行')
   }
-  let inboxFilter='all'
-  function showInbox(){
-    drawer=showInbox
-    const buckets=tasks.buckets()
-    const review=board.reviewItems()
-    const body=panel('工作收件箱','inbox')
-    const filters=node('div','inbox-filters')
-    for(const [key,name] of Object.entries({all:'全部',unread:'未读',need:'需回应',later:'暂缓'})){
-      const tab=button(name+' '+(buckets[key].length+(['all','need'].includes(key)?review.length:0)),'',()=>{inboxFilter=key;showInbox()})
-      tab.setAttribute('aria-pressed',String(inboxFilter===key))
-      filters.append(tab)
-    }
-    body.append(filters)
-    const rows=buckets[inboxFilter]
-    const showReview=review.length&&['all','need'].includes(inboxFilter)
-    if(showReview)for(const item of review)body.append(rowLink(item.title,item.sub,item.action))
-    if(!rows.length&&!showReview)body.append(node('p','empty-msg',inboxFilter==='later'?'没有暂缓的提醒。':'这里暂时没有工作。'))
-    for(const t of rows){
-      const r=tasks.notice(t)
-      const box=node('div','inbox-row')
-      const reason=r.until?'提醒于 '+exact(r.until):r.remind?'提醒已到':t.label
-      const open=rowLink(t.title,[t.d.name,reason].join(' · '),()=>jump(()=>tasks.open(t.id)))
-      open.prepend(node('i',r.unread?'unread':'read'))
-      const actions=node('div','inbox-options')
-      if(!r.until)actions.append(button(r.unread?'标为已读':'标为未读','',()=>tasks.read(t,!r.unread)))
-      actions.append(button(r.until?'立即唤醒':'暂缓','clock',()=>tasks.defer(t)))
-      box.append(open,actions)
-      body.append(box)
-    }
-    if(buckets.unread.length)body.append(button('全部标为已读','check',tasks.readAll,'action'))
-    body.append(node('p','help','需回应包括异常和待验收。已读只清除未读标记。'),
-      rowLink('查看已核对的回复','可撤销本地核对标记',()=>jump(()=>env.work('reviewed')),'records'))
-  }
+  function showInbox(){board.openInbox()}
   function roster(){
     drawer=roster
     const body=panel('关联 Bot','bot')
@@ -912,7 +881,7 @@
   }
   const tasks=window.CueTasks({...env,glyph,button,tool,label,toast,botName:eventName,focusWork:t=>dialogue.focusWork(t),board:t=>board.open('',t),
     prepare:(t,text,kind)=>compose(t.run?.bot?botBy(t.d.id,t.run.bot):null,text,t.project,t.id,kind?{kind,receipt:t.run.id.slice(4),device:t.d.id,bot:t.run.bot}:null)})
-  const board=window.CueBoard({...env,glyph,button,tool,face,label,compose,botBy,byID,
+  const board=window.CueBoard({...env,toast,glyph,button,tool,face,label,compose,botBy,byID,
     tasks,canAssign,rows:()=>all})
   $('sideBoard').onclick=()=>board.open()
   const dialogue=window.CueDialogue({...env,glyph,button,logo,compose,onMap,face,label,
@@ -1055,7 +1024,7 @@
   $('findBot').oninput=map
   $('showMap').onclick=()=>{mode='map';render()}
   $('showTable').onclick=()=>{mode='list';render()}
-  $('inbox').onclick=()=>{inboxFilter='all';showInbox()}
+  $('inbox').onclick=showInbox
   $('compose').onclick=()=>compose()
   $('addBot').onclick=$('newBot').onclick=()=>editBot()
   const mobile=matchMedia('(max-width:980px)')
@@ -1117,7 +1086,7 @@
       e.preventDefault();mode='map';$('overview').click();$('findBot').focus()
     }
   })
-  return {update,remember:tasks.remember,task:tasks.task,schedule:tasks.schedule,storageKey,name:eventName,
+  return {update,openThread:id=>board.open('',null,id),remember:tasks.remember,task:tasks.task,schedule:tasks.schedule,storageKey,name:eventName,
     discuss:j=>{const t=tasks.items().find(t=>t.id===window.CueTaskModel.jobKey(j));if(t)dialogue.inspect(t);else toast('同名或过期计划，请先核对来源')},
     sync:()=>{readLocal();render()},reset:()=>{board.reset();dialogue.reset();tasks.reset();closePanel();entered=false;profiles=[];mode='map';expandedDevice='';toolsPage(false,false);$('sideTeam').open=true;$('findBot').value=''}}
 }

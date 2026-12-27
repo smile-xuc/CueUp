@@ -26,6 +26,8 @@ fi"#,
         Profile::Hermes => HERMES.into(),
         Profile::OpenClaw => {
             let script = if observe {
+                // Keep native stderr redirection inside cmd. Windows PowerShell
+                // can otherwise throw on CLI warnings even with exit code zero.
                 include_str!("probes/windows.ps1")
                     .split_whitespace()
                     .collect::<Vec<_>>()
@@ -398,6 +400,14 @@ mod tests {
             assert!(parse_version(Profile::Local, bad.as_bytes()).is_none());
         }
     }
+    #[test]
+    fn windows_observation_redirects_native_warnings_before_powershell() {
+        let cmd = probe(Profile::OpenClaw, true);
+        assert!(cmd.contains("cmd.exe /d /c 'openclaw.cmd sessions --all-agents --active 1440 --limit 101 --json 2>nul'"));
+        assert!(cmd.contains("if($LASTEXITCODE -ne 0)") && cmd.contains("ConvertFrom-Json"));
+        assert!(!cmd.contains("2>$null"));
+    }
+
     #[test]
     fn activity_requires_complete_bounded_groups() {
         let entry = "activity|cron|4|1700000000|closed\n";

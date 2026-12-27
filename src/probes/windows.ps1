@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop';
 $WarningPreference='SilentlyContinue';
 try {
-  $raw=openclaw.cmd sessions --all-agents --active 1440 --limit 101 --json 2>$null;
+  $raw=cmd.exe /d /c 'openclaw.cmd sessions --all-agents --active 1440 --limit 101 --json 2>nul';
   if($LASTEXITCODE -ne 0){throw 'failed'};
   $data=($raw | Out-String | ConvertFrom-Json);
   if($data.sessions -isnot [array]){throw 'invalid'};

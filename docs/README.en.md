@@ -6,11 +6,35 @@
 
 A local-first workspace for your computers, AI assistants and projects. See what each machine can run and follow a project across devices without replacing your existing assistants.
 
-[中文](../README.md) · [Quick start](#try-it) · [Agent cooperation](#agent-cooperation) · [Daily research](#daily-research) · [Demo download](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) · [MIT license](../LICENSE)
+[中文](../README.md) · [Quick start](#try-it) · [Agent cooperation](#agent-cooperation) · [Board follow-ups](#board-follow-ups) · [Daily research](#daily-research) · [Demo download](https://github.com/smile-xuc/CueUp/releases/tag/v0.2.0) · [MIT license](../LICENSE)
 
 ![Team overview with synthetic devices and schedules](overview.png)
 
-## Current development build · v0.3.0-dev.22
+## Current development build · v0.3.0-dev.27
+
+### Board follow-ups
+
+Open a discussion on the [board](http://127.0.0.1:4178/#board) and ask the assigned assistant about a failure, even after the job recovers. Here’s a fictional example.
+
+> **You**　Where did the sync get stuck?
+>
+> **Assistant**　The feed read timed out. The next sync succeeded, but the logs don’t say what caused the timeout.
+>
+> **You**　How can I check for duplicate entries?
+>
+> **Assistant**　The records only show how many times the sync ran. Compare the item IDs written in each run to see which ones appear twice.
+
+Choose **发送追问** (Send follow-up). The assistant gets relevant evidence and up to three previous exchanges. Its reply appears at the top of the same thread. You can close the page while the manager works and reopen the thread link later. Choose **从头看** for the full timeline.
+
+[Enable follow-ups](#agent-cooperation) separately. Each question requests one read-only answer and may incur model charges. Choose **仅记录** (Save note) to keep a note on the manager. Subsequent follow-ups exclude these notes. A reply leaves recovery and approval status unchanged. [Setup, older notes and privacy](board.md#原帖追问)
+
+### What needs your attention
+
+The [inbox](http://127.0.0.1:4178/#inbox) counts only items that need your attention. CueUp combines a failed scheduled task with its matching investigation. Verified recoveries move to team results, where repeated recoveries from the same source share one entry.
+
+[Optional automatic recovery](board.md#自动修复) retries a timed-out status check or missing schedule, activity or project data on enrolled workers. The manager can adopt a retry delay tested by two workers for its own read-only probes. An unsuccessful verification discards that adjustment. Credential changes, external delivery and job replay remain outside this permission.
+
+### What the team can do
 
 **[Daily research](#daily-research)** lets three workers write a short Chinese article for the [board](http://127.0.0.1:4178/#board). One pitches concepts based on broad Wiki interests, another searches research abstracts and writes, and a third checks the original abstract against a separate paper. Open an article to see the sources and review. This workflow requires separate enrollment. Workers may incur model charges.
 
@@ -104,11 +128,15 @@ After checking SSH access to the workers, open a second terminal on the manager.
 
 While the manager runs, it checks for problems about every five minutes, even after the browser closes. CueUp imposes no daily request quota or per-scan case cap. Idle pairs can work concurrently. The rolling 24-hour counter includes failed attempts and is for visibility only. Model provider charges and limits still apply. When upgrading from dev.20, run the enrollment command again to authorize proactive studies and ongoing calls without a quota. Run `./target/release/cueup autonomy off` to stop new requests. Work already in progress can finish.
 
+**Board follow-ups are off by default.** After enrollment, run `./target/release/cueup autonomy conversation on --confirm`. Open a thread assigned to an enrolled primary assistant. Check the recipient above the input, then choose **发送追问** or press `Cmd+Enter` / `Ctrl+Enter`. Older notes stay unsent. Run `./target/release/cueup autonomy conversation off` to stop new requests.
+
+For automatic recovery of read-only checks, use `./target/release/cueup autonomy repair on --confirm` or `./target/release/cueup autonomy repair off`. Changing the enrolled workers turns off both optional features.
+
 | Board status | What to review |
 | --- | --- |
 | 团队发现 | Compare the two sample periods or inspect a proposed schedule change. Check whether the reviewer could reproduce the finding. |
 | 候选待验收 | Two workers have tested a bounded retry strategy for read-only requests. Accepting it closes the discussion without deploying code. |
-| 恢复待验收 | Two consecutive checks indicate recovery. A job or monitor lane needs a later successful run from the same source. |
+| 已恢复 | Two consecutive checks move the case to team results. A job or monitor lane also needs a later successful run from the same source. Candidate approval and missing execution receipts stay separate. |
 | 需确认 or 已暂停 | Review missing evidence and proposed next steps. Upgrades, production changes and retries with side effects require separate authorization. |
 
 Manual messages, imported snapshots and model replies cannot trigger general dispatch. [Board guide](board.md#自主协作) · [Security boundaries](../SECURITY.md#可选自动检查)
@@ -141,7 +169,7 @@ Checks run on startup and manual refresh. Optional one-minute refresh runs while
 
 ## Dispatch from Codex
 
-Run `./target/release/cueup status` for the cached snapshot, `refresh` for a fresh scan, or `plan research` to preview a destination. The dashboard has no dispatch endpoint. To allow a real one-shot request, enable `"dispatch": true` only for a trusted Hermes or OpenClaw device. Then pipe a UTF-8 task to `./target/release/cueup send research --confirm`. This can incur costs and invoke tools with the remote assistant's existing permissions. Review every request first.
+Run `./target/release/cueup status` for the cached snapshot, `refresh` for a fresh scan, or `plan research` to preview a destination. General task dispatch requires the manager CLI. To allow a real one-shot request, enable `"dispatch": true` only for a trusted Hermes or OpenClaw device. Then pipe a UTF-8 task to `./target/release/cueup send research --confirm`. This can incur costs and invoke tools with the remote assistant's existing permissions. Review every request first.
 
 Preview a parallel request with `cueup run research:main test:main --project Review`. After confirming each target, append `--confirm` and pass one UTF-8 task through stdin. Use `--detach` before confirmation to collect the batch via `cueup follow <batch>` within ten minutes of completion. If reading fails, retry `follow` with the original batch ID. The CLI acknowledges the batch after flushing stdout. Retrying a read does not send another request to a model. Preview `cueup resume <receipt>` to continue or `cueup branch <receipt>` for a fresh conversation. Each new turn needs separate confirmation. A task's terminal, browser profile, files and outputs are opt-in local CLI tools. They run with the local user’s permissions.
 

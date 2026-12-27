@@ -37,10 +37,13 @@ pub fn text(s: &str, max: usize) -> bool {
             .any(|c| c < ' ' || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 pub fn safe_title(s: &str) -> bool {
+    safe_summary(s, 96)
+}
+pub(crate) fn safe_summary(s: &str, limit: usize) -> bool {
     static BAD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)@|\\|://|sk-|gh[pousr]_|github_pat_|api[_ -]?key|bearer |password|token|/Users/|/home/|[a-z0-9_-]{32}|\d{8}|(?:\d+\.){3}\d+").unwrap()
     });
-    text(s, 96) && !BAD.is_match(s)
+    text(s, limit) && !BAD.is_match(s)
 }
 pub fn brand(s: &str) -> String {
     static OLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i-u:\bcrewup\b)").unwrap());

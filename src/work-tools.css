@@ -1,16 +1,5 @@
-.inbox-filters,.inbox-options,.work-buttons,.work-cmd{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.inbox-filters{display:grid;grid-template-columns:repeat(2,1fr);gap:5px;padding:4px;border-radius:11px;background:#f2f6f3;margin:5px 0 12px}
-.inbox-filters button{font-size:13px;color:var(--weak);height:30px;border-radius:8px}
-.inbox-filters button[aria-pressed=true]{color:var(--green);background:white;font-weight:600;box-shadow:0 1px 4px #18392214}
-.inbox-row{border-bottom:1px solid var(--line);padding:4px 0 8px}
-.inbox-row .row-link{border:0;padding-bottom:6px}
-.inbox-row i{width:7px;height:7px;flex:none;border-radius:50%}
-.inbox-row .unread{background:var(--green)}
-.inbox-options{justify-content:flex-end}
-.inbox-options button{display:flex;align-items:center;gap:4px;color:var(--green);font-size:12px;padding:4px 6px}
-.inbox-options .glyph{width:14px;height:14px}
-.inbox-options button:hover,.work-cmd:hover{background:var(--mint);border-radius:8px}
-.inbox-row+.action{margin-top:15px}
+.work-buttons,.work-cmd{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.work-cmd:hover{background:var(--mint);border-radius:8px}
 .work-buttons{margin:16px 0 8px}
 .work-buttons.compact{margin:10px 0;gap:5px}
 .work-buttons.compact .action{border-color:transparent;color:var(--weak);padding:5px 8px;font-size:12px;min-height:29px}

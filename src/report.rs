@@ -27,6 +27,8 @@ static TEMPLATE: LazyLock<String> = LazyLock::new(|| {
         "\n",
         include_str!("dialogue.js"),
         "\n",
+        include_str!("board-story.js"),
+        "\n",
         include_str!("board.js"),
         "\n",
         include_str!("navigation.js"),

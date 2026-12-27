@@ -2,7 +2,7 @@
 ;(function(root){
   'use strict'
   const primary=[
-    {id:'inbox',title:'收件箱',sub:'处理异常、回复和验收',aliases:['工作收件箱','待处理','未读']},
+    {id:'inbox',title:'收件箱',sub:'待我处理、团队结果和未读动态',aliases:['工作收件箱','待处理','未读','验收','异常','回复']},
     {id:'tasks',title:'全部任务',sub:'按项目或设备查进度',aliases:['工作模式','任务列表','任务队列']}
   ]
   const groups=[

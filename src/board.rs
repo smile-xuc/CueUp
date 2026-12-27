@@ -59,6 +59,11 @@ struct Post {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Human {
+    Conclude {
+        task: String,
+        title: String,
+        text: String,
+    },
     Ask {
         to: String,
         project: String,
@@ -67,6 +72,12 @@ pub enum Human {
         task: Option<String>,
     },
     Note {
+        id: String,
+        revision: usize,
+        text: String,
+    },
+    #[serde(rename = "followUp")]
+    FollowUp {
         id: String,
         revision: usize,
         text: String,
@@ -97,14 +108,19 @@ struct Thread {
     #[serde(skip_serializing_if = "Option::is_none")]
     task: Option<String>,
     events: Vec<Event>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    followups: Vec<autonomy::conversation::Turn>,
 }
 type Board = Vec<Thread>;
 
 fn summary(s: &str) -> bool {
+    sanitized(s, 96)
+}
+fn sanitized(s: &str, limit: usize) -> bool {
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)密[码钥]|私钥|口令|令牌|cookie|secret|private[ _-]?key|ssh-|passwd|授权码|[a-z0-9_-]{24}|(?:^|\s)[~/]|[\x7f-\x9f]").unwrap()
     });
-    model::safe_title(s) && s.trim() == s && !PRIVATE.is_match(s)
+    model::safe_summary(s, limit) && s.trim() == s && !PRIVATE.is_match(s)
 }
 fn address(s: &str) -> bool {
     s.split_once(':')
@@ -130,6 +146,22 @@ fn members(rows: &[config::Target]) -> HashSet<String> {
 }
 
 impl Thread {
+    fn personal(&self) -> bool {
+        self.from == HUMAN && self.to == HUMAN
+    }
+    fn latest_at(&self) -> i64 {
+        self.events
+            .last()
+            .map_or(0, |e| e.at)
+            .max(self.automation.as_ref().map_or(0, |c| c.recovery_time()))
+            .max(
+                self.followups
+                    .iter()
+                    .map(|v| v.updated_at)
+                    .max()
+                    .unwrap_or_default(),
+            )
+    }
     // Replay on read so a malformed local file never becomes browser content.
     fn validate(&self) -> Result<()> {
         ensure!(
@@ -139,9 +171,23 @@ impl Thread {
                 && summary(&self.title)
                 && self.task.as_deref().is_none_or(spaces::key)
                 && (self.from == HUMAN || address(&self.from))
-                && address(&self.to)
-                && self.from != self.to
+                && ((address(&self.to) && self.from != self.to) || self.personal())
         );
+        let replies = autonomy::conversation::validate(self)?;
+        if self.personal() {
+            // A task-only conclusion has no agent, no relay and no review transition.
+            ensure!(self.automation.is_none() && self.article.is_none() && self.task.is_some());
+            ensure!(
+                !self.events.is_empty()
+                    && self.events.iter().all(|e| e.actor == HUMAN
+                        && e.kind == Kind::Note
+                        && e.receipt.is_none()
+                        && e.evidence.is_none()
+                        && (1..253402300800000).contains(&e.at)
+                        && summary(&e.text))
+            );
+            return Ok(());
+        }
         if let Some(c) = &self.automation {
             c.validate(self)?;
         }
@@ -149,8 +195,9 @@ impl Thread {
             a.validate(self)?;
         }
         let mut phase = None;
-        for event in &self.events {
+        for (i, event) in self.events.iter().enumerate() {
             use Kind::*;
+            let answer = replies.contains(&(i + 1));
             let assigned = event.actor == self.to;
             let human = event.actor == HUMAN;
             ensure!(
@@ -159,7 +206,11 @@ impl Thread {
                     .as_deref()
                     .is_none_or(|r| !human && sessions::identifier(r))
             );
-            ensure!(event.at > 0 && event.at < 253402300800000 && summary(&event.text));
+            ensure!(
+                event.at > 0
+                    && event.at < 253402300800000
+                    && sanitized(&event.text, if answer { 360 } else { 96 })
+            );
             ensure!(match (event.kind, &event.evidence) {
                 (Submit, Some(proof)) => summary(proof) && proof != &event.text,
                 (Submit, None) | (_, Some(_)) => false,
@@ -182,6 +233,8 @@ impl Thread {
                 {
                     Submit
                 }
+                // A personal conclusion never changes the review decision.
+                (Some(phase @ (Submit | Approve)), Note) if human || answer => phase,
                 (Some(Submit), Return) if human => Claim,
                 (Some(Submit), Approve) if human => Approve,
                 _ => bail!("invalid transition"),
@@ -191,11 +244,13 @@ impl Thread {
         Ok(())
     }
     fn visible(&self, keys: &HashSet<String>) -> bool {
-        self.article
-            .as_ref()
-            .is_none_or(|a| keys.contains(&a.reviewer))
-            && keys.contains(&self.to)
-            && (self.from == HUMAN || keys.contains(&self.from))
+        self.personal()
+            || self
+                .article
+                .as_ref()
+                .is_none_or(|a| keys.contains(&a.reviewer))
+                && keys.contains(&self.to)
+                && (self.from == HUMAN || keys.contains(&self.from))
     }
 }
 
@@ -217,6 +272,7 @@ fn ask(
     req: Request,
 ) -> Result<Value> {
     let t = Thread {
+        followups: vec![],
         article: None,
         automation: None,
         id: Uuid::new_v4().simple().to_string(),
@@ -253,7 +309,9 @@ fn post(
         .find(|t| t.id == id)
         .ok_or_else(|| anyhow::anyhow!("missing"))?;
     ensure!(t.automation.is_none() || actor == HUMAN);
-    ensure!(t.article.is_none() || (actor == HUMAN && post.kind == Kind::Approve));
+    ensure!(
+        t.article.is_none() || (actor == HUMAN && matches!(post.kind, Kind::Approve | Kind::Note))
+    );
     ensure!(t.visible(keys) && revision > 0 && revision == t.events.len());
     t.events.push(Event {
         actor: actor.into(),
@@ -278,6 +336,37 @@ pub fn human(action: Human) -> Result<Value> {
 fn apply(board: &mut Board, keys: &HashSet<String>, action: Human) -> Result<Value> {
     use Human::*;
     let (id, revision, kind, text) = match action {
+        Conclude { task, title, text } => {
+            ensure!(
+                spaces::key(&task)
+                    && !board
+                        .iter()
+                        .any(|t| t.personal() && t.task.as_ref() == Some(&task))
+            );
+            let t = Thread {
+                followups: vec![],
+                article: None,
+                automation: None,
+                id: Uuid::new_v4().simple().to_string(),
+                project: "我的结论".into(),
+                title,
+                from: HUMAN.into(),
+                to: HUMAN.into(),
+                task: Some(task),
+                events: vec![Event {
+                    actor: HUMAN.into(),
+                    at: model::now(),
+                    kind: Kind::Note,
+                    text,
+                    evidence: None,
+                    receipt: None,
+                }],
+            };
+            t.validate()?;
+            let receipt = json!({"id":t.id,"revision":1});
+            board.push(t);
+            return Ok(receipt);
+        }
         Ask {
             to,
             project,
@@ -297,6 +386,9 @@ fn apply(board: &mut Board, keys: &HashSet<String>, action: Human) -> Result<Val
                     task,
                 },
             );
+        }
+        FollowUp { id, revision, text } => {
+            return autonomy::conversation::ask_more(board, keys, &id, revision, text);
         }
         Note { id, revision, text } => (id, revision, Kind::Note, text),
         Approve { id, revision, text } => (id, revision, Kind::Approve, text),
@@ -346,20 +438,33 @@ pub fn view() -> Result<Value> {
     let keys = members(&config::load()?);
     let mut threads = read()?;
     threads.retain(|t| t.visible(&keys));
+    threads.sort_by_key(|t| std::cmp::Reverse(t.latest_at()));
     let mut agents: Vec<_> = keys.into_iter().collect();
     agents.sort();
     let patches: std::collections::BTreeMap<_, _> = threads
         .iter()
         .filter_map(|t| Some((t.id.as_str(), t.automation.as_ref()?.artifact()?)))
         .collect();
+    let lanes: std::collections::BTreeMap<_, _> = threads
+        .iter()
+        .filter_map(|t| {
+            Some((
+                t.id.as_str(),
+                t.automation.as_ref()?.lane(t.task.as_deref()?, &t.title)?,
+            ))
+        })
+        .collect();
     Ok(
-        json!({"agents":agents,"threads":threads,"research":autonomy::research::status(),"autonomy":autonomy::status(),"patches":patches}),
+        json!({"agents":agents,"threads":threads,"research":autonomy::research::status(),"autonomy":autonomy::status(),"patches":patches,"lanes":lanes}),
     )
 }
 pub fn execute(args: &[&str]) -> Result<Value> {
     let keys = members(&config::load()?);
     match args {
         ["list"] => view(),
+        ["follow-up", id, note, revision, "--confirm"] => {
+            autonomy::conversation::resume_note(id, note.parse()?, revision.parse()?)
+        }
         ["inbox", actor] if keys.contains(*actor) => {
             let mut items = read()?;
             items.retain(|t| {
@@ -368,7 +473,7 @@ pub fn execute(args: &[&str]) -> Result<Value> {
                         || t.to == *actor
                         || t.article.as_ref().is_some_and(|a| a.reviewer == *actor))
             });
-            items.sort_by_key(|t| std::cmp::Reverse(t.events.last().unwrap().at));
+            items.sort_by_key(|t| std::cmp::Reverse(t.latest_at()));
             Ok(json!({"threads":items}))
         }
         ["ask", actor, to] if keys.contains(*actor) => {
@@ -535,9 +640,33 @@ mod tests {
         apply(HUMAN, 4, Return).unwrap();
         assert!(apply(HUMAN, 5, Approve).is_err());
         apply("linux:main", 5, Submit).unwrap();
-        apply(HUMAN, 6, Approve).unwrap();
-        assert!(apply("linux:main", 7, Note).is_err());
-        assert_eq!(board[2].events.len(), 7);
+        apply(HUMAN, 6, Note).unwrap();
+        assert!(apply(HUMAN, 6, Approve).is_err());
+        apply(HUMAN, 7, Approve).unwrap();
+        apply(HUMAN, 8, Note).unwrap();
+        assert!(apply("linux:main", 9, Note).is_err());
+        assert!(apply(HUMAN, 9, Approve).is_err());
+        assert_eq!(board[2].events.len(), 9);
+    }
+    #[test]
+    fn task_conclusions_are_local_notes_without_an_assignee() {
+        let keys = members_for_test();
+        let mut b = vec![];
+        let create = |task: &str| Human::Conclude {
+            task: task.into(),
+            title: "测试".into(),
+            text: "保留原计划".into(),
+        };
+        assert!(apply(&mut b, &keys, create("dup-0011223344556677")).is_err());
+        apply(&mut b, &keys, create("0011223344556677")).unwrap();
+        assert!(apply(&mut b, &keys, create("0011223344556677")).is_err());
+        assert!(b[0].visible(&keys));
+        assert!(prompt(&b[0], "linux:main", 1).is_err());
+        let id = b[0].id.clone();
+        assert!(post(&mut b, &keys, "linux:main", &id, 1, event(Kind::Note)).is_err());
+        assert!(post(&mut b, &keys, HUMAN, &id, 1, event(Kind::Approve)).is_err());
+        post(&mut b, &keys, HUMAN, &id, 1, event(Kind::Note)).unwrap();
+        b[0].validate().unwrap();
     }
     #[test]
     fn admission_and_evidence_are_checked_before_display() {

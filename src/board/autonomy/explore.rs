@@ -261,7 +261,7 @@ fn prompt(question: &str, review: bool) -> String {
         "参与团队探索。按题目选择一个方法，无法判断可选 hold。"
     };
     format!(
-        "CueUp 只读研究。{role}{question} 仅输出 JSON，action 为指定的英文小写，note 为不超过四十字的中文建议。不要调用工具、执行命令、写入或外发，不含地址、凭据。格式为 {{\"action\":\"...\",\"note\":\"...\"}}。"
+        "CueUp 只读研究。{role}{question} 仅输出 JSON，action 为指定的英文小写，note 用一两句大白话回复同事，讲清你依据哪项数字、有什么判断或还不能断定什么。限六十字，不编造未做的检查。不要调用工具、执行命令、写入或外发，不含地址、凭据。格式为 {{\"action\":\"...\",\"note\":\"...\"}}。"
     )
 }
 pub(super) async fn collaborate(

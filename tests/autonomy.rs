@@ -217,3 +217,25 @@ fn daily_research_is_separately_enrolled_and_never_exports_private_index() {
         false
     );
 }
+
+#[test]
+fn repair_is_bound_to_current_enrollment_and_independently_revocable() {
+    let h = Home::new();
+    let start = ["repair", "on", "--confirm"];
+    assert!(h.autonomy(&start).is_none());
+    let enroll = ["on", "lab", "portable", "--confirm"];
+    assert_eq!(h.autonomy(&enroll).unwrap()["repairEnabled"], false);
+    assert!(h.autonomy(&["repair", "on"]).is_none());
+    assert_eq!(h.autonomy(&start).unwrap()["repairEnabled"], true);
+    assert_eq!(
+        h.autonomy(&["repair", "off"]).unwrap()["repairEnabled"],
+        false
+    );
+    assert_eq!(h.autonomy(&start).unwrap()["repairEnabled"], true);
+    h.inventory("demo-replaced");
+    assert!(h.autonomy(&start).is_none());
+    assert_eq!(h.autonomy(&enroll).unwrap()["repairEnabled"], false);
+    assert_eq!(h.autonomy(&start).unwrap()["repairEnabled"], true);
+    assert_eq!(h.autonomy(&["off"]).unwrap()["repairEnabled"], false);
+    assert_eq!(h.autonomy(&enroll).unwrap()["repairEnabled"], false);
+}

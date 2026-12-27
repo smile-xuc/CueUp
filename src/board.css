@@ -1,5 +1,5 @@
 /* Shared mailbox, with one column at a time on phones. */
-#openBoard,.board-new,.board-actions,.board-section,.board-meta,.board-link,.board-head,.board-filter{display:flex;align-items:center;gap:7px}
+#openBoard,.board-new,.board-actions,.board-section,.board-link,.board-head,.board-filter{display:flex;align-items:center;gap:7px}
 #openBoard{color:var(--green);font-size:13px;font-weight:560;white-space:nowrap;min-height:34px;padding:0 8px;border-radius:8px}
 #openBoard:hover,.board-new:hover,.board-close:hover,.board-back:hover,.board-graph-btn:hover{background:var(--mint)}
 .board-badge{background:#c56a1a;color:white;font-size:11px;padding:1px 5px;min-width:18px;border-radius:9px}
@@ -61,16 +61,47 @@
 .board-link:hover{text-decoration:underline}
 .board-link .glyph{width:15px}
 .board-result,.board-process{margin-top:16px}
-.board-result strong,.board-process>strong{display:block;font-size:12px;color:var(--weak);margin-bottom:6px}
+.board-result strong{display:block;font-size:12px;color:var(--weak);margin-bottom:6px}
 .board-result p{font-size:15px;line-height:1.65}
-.board-meta{color:var(--weak);font-size:13px;flex-wrap:wrap;gap:7px 12px}
-.board-log{list-style:none;padding:0;margin:8px 0 12px}
-.board-log li{padding:0 0 14px}
-.board-meta{font-size:12px;gap:9px}
-.board-meta strong{font-size:14px;color:var(--text)}
-.board-meta time{margin-left:auto;font-variant-numeric:tabular-nums}
-.board-log p{line-height:1.65;margin-top:4px;font-size:14px}
-.board-receipt{display:block;margin-top:3px;color:var(--weak);font-size:11px}
+.story-title small{display:block;font-size:12px;color:var(--weak);margin-bottom:5px}
+.talk-summary{padding:12px 0 15px;border-bottom:1px solid var(--line)}
+.talk-summary p{margin:0;line-height:1.7;font-size:15px}
+.talk-summary .board-state{display:inline-block;line-height:1.5;margin-right:8px;vertical-align:1px}
+.talk-summary .talk-next{font-size:14px;color:#445c52;margin-top:5px}
+.talk-next strong{color:var(--green);font-weight:600;margin-right:8px}
+.talk-header,.turn-who,.turn{display:flex;align-items:center;gap:8px}
+.talk-header{justify-content:space-between;font-size:12px;color:var(--weak);margin-bottom:10px}
+.talk-header strong{font-weight:500}
+.talk-header .board-link{padding:4px 0 4px 12px}
+.board-log{list-style:none;padding:0;margin:0}
+.board-log .turn{align-items:flex-start;padding:0 0 16px;gap:10px}
+.turn-body{max-width:calc(100% - 42px);min-width:0}
+.turn .mascot,.turn>.glyph{flex:none;width:30px;height:30px}
+.turn>.glyph{padding:6px;border-radius:50%;background:#eff4f1;color:#517568}
+.turn-who{color:var(--weak);font-size:12px;flex-wrap:wrap;gap:3px 8px;line-height:1.5}
+.turn-who strong{font-size:13px;color:#2d493d;font-weight:600}
+.turn-who time{font-variant-numeric:tabular-nums;font-size:11px}
+.turn-text{font-size:15px;line-height:1.65;margin:5px 0 0;padding:9px 13px;border-radius:3px 13px 13px 13px;background:#f2f5f3;width:fit-content}
+.turn.is-system .turn-text{font-size:14px;color:#53675e;background:none;padding:0;margin-top:3px}
+.turn.is-owner{justify-content:flex-end}
+.turn.is-owner .turn-body{max-width:90%}
+.turn.is-owner .turn-who{justify-content:flex-end}
+.turn.is-owner .turn-text{margin-left:auto;background:var(--mint);color:#0b5341;border-radius:13px 3px 13px 13px}
+.turn .board-link{padding-top:6px}
+.turn-draft{margin-left:auto}
+.talk-raw{font-size:13px;color:var(--weak);border-top:1px solid var(--line);padding-top:10px;line-height:1.6}
+.talk-raw summary{cursor:pointer;width:fit-content}
+.talk-raw strong{display:block;margin-top:10px;font-size:12px}
+.talk-raw p{margin:2px 0}
+@media(max-width:735px){
+ .talk-summary{padding-block:10px}
+ .board-log .turn{gap:7px}
+ .turn-who{gap:3px 6px;font-size:11px}
+ .turn-who strong{font-size:12px}
+ .turn-text,.talk-summary p{font-size:14px}
+ .turn-body{max-width:calc(100% - 37px)}
+ .talk-header .board-link,.turn .board-link,.talk-raw summary{min-height:36px}
+}
 .board-proof{margin-top:12px;background:#f2f7f4;border-left:3px solid #8cc4ab;padding:11px 14px;border-radius:2px 9px 9px 2px}
 .board-proof strong{font-size:12px;color:var(--green)}
 .board-proof p{margin-top:4px;line-height:1.6}
@@ -87,6 +118,7 @@
 .board-text{border:0;background:none;color:var(--weak);padding:0 8px;font-size:14px}
 .board-text:hover{color:var(--text);text-decoration:underline}
 .board-alert:not(:empty){padding:10px 18px;font-size:13px;color:#415850;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.board-alert.is-error:not(:empty){background:#fff6ed;color:#914514;border-color:#f4dcc5;font-weight:550}
 .board-graph{grid-column:1/-1}
 @media(max-width:940px){
  .board-body{grid-template-columns:min(348px,43vw) minmax(0,1fr)}
@@ -108,7 +140,6 @@
  .board-index{padding:12px}
  .board-field{font-size:16px}
  .board-item,.board-actions button{min-height:42px}
- .board-meta{gap:5px;font-size:11px}
  #board .board-new,#board .board-graph-btn{padding-inline:8px}
  #openBoard{gap:4px;padding:0 2px}
  #desktop .map-tools{gap:7px}
@@ -130,7 +161,7 @@
  #board .dialog-bar{padding-block:7px}
  .board-pane{padding-block:14px}
  .board-result,.board-process{margin-top:12px}
- .board-log li{padding-bottom:10px}
+ .board-log .turn{padding-bottom:12px}
  .board-proof{padding:8px 12px}
  .board-reply{padding:10px 13px;gap:4px}
 }
@@ -163,3 +194,49 @@
  .board-paper>p{font-size:15px;line-height:1.8}
  .board-sources a,.board-paper .board-link{min-height:40px;display:flex;align-items:center}
 }
+
+/* Scroll the conversation, not the place to record a decision. */
+#board[open]{max-height:var(--keyboard-height,100dvh);top:var(--keyboard-top,0);bottom:auto;margin-block:0;transform:translateY(calc((var(--keyboard-height,100dvh) - 100%)/2))}
+.board-body{grid-template-rows:minmax(0,1fr);overflow:hidden}
+.board-pane.has-composer{display:flex;flex-direction:column;overflow:hidden;min-width:0;min-height:0;padding:0}
+.board-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:20px clamp(18px,3vw,34px)}
+.board-reply{flex:none;margin:8px 18px 16px;box-shadow:0 2px 10px #1839220a;gap:5px}
+.board-reply textarea{line-height:1.5}
+.board-reply .board-actions small{margin-right:auto;font-size:12px;color:var(--weak)}
+.board-reply button:disabled{opacity:.48;cursor:default;text-decoration:none}
+.board-reply .board-text{display:flex;align-items:center;gap:4px}
+.board-reply .board-text .glyph{width:15px}
+.board-item{grid-template-columns:minmax(0,1fr) auto;padding-block:11px;gap:5px 7px}
+.mail-meta,.mail-recap,.mail-tabs{display:flex;align-items:center;gap:6px}
+.mail-meta>span{overflow:hidden;text-overflow:ellipsis}
+.mail-meta time{margin-left:auto;font-variant-numeric:tabular-nums}
+.mail-unread .mail-meta:before{content:'';width:6px;height:6px;flex:none;border-radius:50%;background:var(--green)}
+.mail-tabs{flex-wrap:wrap;gap:3px;margin:0 0 9px}
+.mail-tab{font-size:13px;padding:7px 9px;border-radius:8px;color:var(--weak)}
+.mail-tab:hover{background:#edf3ef}
+.mail-tab[aria-pressed=true]{background:white;color:var(--green);box-shadow:0 1px 4px #18392222;font-weight:600}
+.mail-recap{font-size:12px;color:var(--green);padding:6px 9px 12px;line-height:1.5}
+.mail-recap .glyph{width:15px;flex:none}
+.mail-tools{gap:14px;margin:8px 0 0}
+.board-index>.board-link{margin:7px 10px}
+@media(max-width:735px){
+ .board-scroll{padding:16px}
+ .board-reply{margin:6px 10px 10px;padding:10px}
+ .board-reply .board-actions{gap:4px}
+ .board-reply .board-text{padding:0 4px;font-size:13px}
+ .board-reply .board-text .glyph{display:none}
+ .mail-tab,.mail-tools button{min-height:38px}
+}
+@media(max-width:390px),(max-height:480px){
+ .board-reply .board-actions small{font-size:11px;max-width:48%}
+ .board-reply .launch{font-size:13px;padding-inline:9px}
+ .mail-tab{padding-inline:7px}
+}
+
+.board-conversation{padding:14px 16px;margin:0 0 14px;background:#f0f8f4;border:1px solid #cee4d9;border-radius:14px}
+.board-conversation .turn-who{flex-wrap:wrap}
+.board-conversation .turn-who>:first-child{width:23px;height:23px;flex:none}
+.board-conversation .turn-text{margin:8px 0 0;line-height:1.7;background:none;padding:0}
+.turn-quote{margin:8px 0;padding:2px 10px;border-left:2px solid #97b9aa;color:var(--weak);font-size:13px;line-height:1.6}
+.turn-target{font-size:12px;color:var(--weak);overflow-wrap:anywhere}
+.board-reply .board-actions{justify-content:flex-end}

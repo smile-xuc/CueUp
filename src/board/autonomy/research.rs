@@ -278,9 +278,9 @@ struct Review {
 #[serde(deny_unknown_fields)]
 pub(in crate::board) struct Article {
     day: String,
-    concept: String,
+    pub(super) concept: String,
     term: String,
-    paragraphs: Vec<String>,
+    pub(super) paragraphs: Vec<String>,
     pub(in crate::board) reviewer: String,
     sources: [String; 2],
 }
@@ -318,11 +318,16 @@ impl Article {
         ensure!(NaiveDate::parse_from_str(&self.day, "%Y-%m-%d")?.to_string() == self.day);
         ensure!(self.sources[0] != self.sources[1] && self.sources.iter().all(|s| pmid(s)));
         ensure!(
-            (3..=4).contains(&t.events.len())
+            t.events.len() >= 3
                 && t.events[2].actor == self.reviewer
                 && t.events[2].kind == Kind::Submit
                 && t.events[..3].iter().all(|e| e.receipt.is_some())
-                && (t.events.len() == 3 || t.events[3].kind == Kind::Approve)
+                && t.events[3..]
+                    .iter()
+                    .enumerate()
+                    .all(|(i, e)| (e.actor == HUMAN
+                        && matches!(e.kind, Kind::Approve | Kind::Note))
+                        || t.followups.iter().any(|v| v.reply == Some(i + 4)))
         );
         Ok(())
     }
@@ -580,6 +585,7 @@ async fn produce(plan: &Plan, [editor, writer, reviewer]: [&Target; 3]) -> Resul
             Some(review.limit),
         );
         let t = Thread {
+            followups: vec![],
             id: Uuid::new_v4().simple().to_string(),
             from: ask.actor.clone(),
             to: claim.actor.clone(),
@@ -731,6 +737,7 @@ mod tests {
             ("reader:main", Kind::Submit),
         ];
         Thread {
+            followups: vec![],
             id: hash("id"),
             project: "概念".into(),
             title: "如何练习？".into(),
@@ -760,7 +767,7 @@ mod tests {
         }
     }
     #[test]
-    fn article_is_unique_persistent_and_read_only_except_archiving() {
+    fn article_is_unique_and_allows_only_personal_notes_and_archiving() {
         let mut b = vec![];
         publish(&mut b, example()).unwrap();
         assert!(publish(&mut b, example()).is_err());
@@ -787,16 +794,26 @@ mod tests {
         apply(
             &mut b,
             &keys,
+            Human::Note {
+                id: id.clone(),
+                revision: 3,
+                text: "读完再看".into(),
+            },
+        )
+        .unwrap();
+        apply(
+            &mut b,
+            &keys,
             Human::Approve {
                 id,
-                revision: 3,
+                revision: 4,
                 text: "已读".into(),
             },
         )
         .unwrap();
         let t: Thread = serde_json::from_value(json!(b[0])).unwrap();
         t.validate().unwrap();
-        assert!(super::super::super::prompt(&t, "draft:main", 4).is_err());
+        assert!(super::super::super::prompt(&t, "draft:main", 5).is_err());
     }
     #[test]
     fn sources_and_roles_must_be_independent_and_valid() {
