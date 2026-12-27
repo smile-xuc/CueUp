@@ -39,24 +39,28 @@ impl Home {
         .unwrap();
     }
     fn run(&self, args: &[&str], input: Option<Value>) -> Option<Value> {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cueup"))
+        // A rejected command can exit before reading stdin. Fill the pipe before
+        // spawning so even the negative cases receive the same complete fixture.
+        let stdin = if let Some(value) = input {
+            let bytes = serde_json::to_vec(&value).unwrap();
+            assert!(
+                bytes.len() <= 512,
+                "fixture must fit in an empty POSIX pipe"
+            );
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            writer.write_all(&bytes).unwrap();
+            Stdio::from(reader)
+        } else {
+            Stdio::null()
+        };
+        let output = Command::new(env!("CARGO_BIN_EXE_cueup"))
             .env_clear()
             .env("HOME", &self.0)
             .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdin(stdin)
             .stderr(Stdio::null())
-            .spawn()
+            .output()
             .unwrap();
-        if let Some(v) = input {
-            child
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(v.to_string().as_bytes())
-                .unwrap();
-        }
-        let output = child.wait_with_output().unwrap();
         output
             .status
             .success()
