@@ -17,7 +17,7 @@ test('Balance 按用途和单卷余量预演，敏感资料不外移',()=>{
   const plan={devices:[
     {device:'one',role:'coordinator',state:'current',at:now,tasks:[],
       disks:[disk('cache',50),disk('cache',100),disk('archive',500),disk('cache',600,true)]},
-    {device:'two',role:'worker',state:'current',at:now,tasks:[{kind:'review',rank:1}],disks:[disk('stage',150)]},
+    {device:'two',role:'worker',state:'current',at:now,batchWindow:'later',tasks:[{kind:'review',rank:1}],disks:[disk('stage',150),disk('workspace',500)]},
     {device:'three',role:'observer',state:'offline',tasks:[],disks:[disk('cache',900)]}
   ]}
   const check=(mode,size,t=now)=>G.placement(plan,mode,size,t)
@@ -26,6 +26,11 @@ test('Balance 按用途和单卷余量预演，敏感资料不外移',()=>{
   assert.equal(check('private',5).options.length,0)
   assert.equal(check('cache',-1).valid,false)
   assert.equal(check('stage',150).options[0].device,'two')
+  assert.equal(check('stage',150).options[0].purpose,'stage')
+  assert.equal(check('stage',200).options[0].purpose,'workspace')
+  assert.equal(check('stage',200).options[0].window,'later')
+  plan.devices[1].batchWindow=null
+  assert.equal(check('stage',200).options.length,0)
   assert.equal(check('archive',null).top('review'),'two')
   assert.equal(check('archive',100,now+60001).top('review'),undefined)
   assert.equal(check('cache',null,now-1).options.length,0)

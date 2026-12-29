@@ -1,9 +1,10 @@
 //! Balance compares single-volume budgets. It never creates a job or a destination.
 use crate::{
-    equipment::{Volume, VolumeKind},
+    equipment::{Equipment, Volume, VolumeKind},
     model::{Role, now},
     process,
     refresh::{Diagnostic, Live},
+    routing::Candidate,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
@@ -42,7 +43,27 @@ fn status(info: &Diagnostic, role: Role, link: &str, time: i64) -> &'static str 
     }
 }
 
-pub fn plan(live: &Live, choices: &BTreeMap<&str, Vec<Value>>, time: i64) -> Value {
+// Storage fit is only a preflight. No compute, data access or write permission is implied.
+fn batch_window(e: &Equipment, load: Option<&Candidate>, eligible: bool) -> Option<&'static str> {
+    let load = load?;
+    if !eligible || e.ac != Some(true) || e.available? < 4096 || e.cpu? >= 80 {
+        return None;
+    }
+    if load.running > 0 || load.waiting > 0 || load.due_soon > 0 {
+        Some("later")
+    } else if load.partial {
+        Some("verify")
+    } else {
+        Some("preview")
+    }
+}
+
+pub fn plan(
+    live: &Live,
+    choices: &BTreeMap<&str, Vec<Value>>,
+    loads: &[Candidate],
+    time: i64,
+) -> Value {
     let mut devices = vec![];
     for (d, info) in live.snapshot.devices.iter().zip(&live.checks) {
         let role = d.node.as_ref().map_or(Role::Observer, |n| n.role);
@@ -67,14 +88,19 @@ pub fn plan(live: &Live, choices: &BTreeMap<&str, Vec<Value>>, time: i64) -> Val
                 }
             }
         }
+        let load = loads.iter().find(|l| l.id == d.id);
+        let window = batch_window(e, load, !tasks.is_empty());
         let disks: Vec<_> = e
             .volumes
             .iter()
-            .map(|v| budget(v, role, !tasks.is_empty()))
+            .map(|v| budget(v, role, window.is_some()))
             .collect();
         devices.push(
             json!({"device":d.id,"role":role,"state":state,"at":e.at,"os":e.os,
-            "cpu":e.cpu,"available":e.available,"ac":e.ac,"disks":disks,"tasks":tasks}),
+            "cpu":e.cpu,"available":e.available,"ac":e.ac,"disks":disks,"tasks":tasks,
+            "batchWindow":window,"dueSoon":load.map(|l|l.due_soon),
+            "running":load.map(|l|l.running),"waiting":load.map(|l|l.waiting),
+            "agentReason":choices.get("agent").and_then(|rows|rows.iter().find(|x|x["device"]==d.id)).map(|x|&x["reason"])}),
         );
     }
     json!({"preview":true,"unit":"MiB","devices":devices})
@@ -130,7 +156,33 @@ pub async fn caches() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::equipment::Equipment;
+    #[test]
+    fn staging_requires_a_worker_with_headroom_and_checks_the_queue() {
+        let mut load = Candidate {
+            id: "worker".into(),
+            runtime: "Hermes".into(),
+            compute: Default::default(),
+            running: 0,
+            waiting: 0,
+            due_soon: 0,
+            partial: false,
+        };
+        let mut e = Equipment {
+            available: Some(5000),
+            ac: Some(true),
+            cpu: Some(12),
+            ..Default::default()
+        };
+        assert_eq!(batch_window(&e, Some(&load), true), Some("preview"));
+        assert_eq!(batch_window(&e, Some(&load), false), None);
+        load.due_soon = 1;
+        assert_eq!(batch_window(&e, Some(&load), true), Some("later"));
+        e.ac = Some(false);
+        assert_eq!(batch_window(&e, Some(&load), true), None);
+        e.ac = Some(true);
+        e.available = Some(2048);
+        assert_eq!(batch_window(&e, Some(&load), true), None);
+    }
 
     #[tokio::test]
     async fn cache_measurement_skips_linked_directories() {

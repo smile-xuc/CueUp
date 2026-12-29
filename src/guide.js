@@ -237,7 +237,7 @@
   }
   const modes={cache:'构建与缓存',stage:'批处理暂存',archive:'成品归档',private:'签名与隐私'}
   const volumes={home:'用户卷',external:'外置卷',data:'数据卷',network:'网络卷'}
-  const purposes={cache:'非敏感缓存',stage:'就地处理待核验',archive:'归档待核验',workspace:'现有工作',protect:'保留给本机',observe:'仅观察',pressure:'余量偏低',readonly:'只读'}
+  const purposes={cache:'非敏感缓存',stage:'就地处理待核验',archive:'归档待核验',workspace:'暂存备选',protect:'保留给本机',observe:'仅观察',pressure:'余量偏低',readonly:'只读'}
   const signals={service:'服务设备，不分配计算或存储',pending:'正在刷新，暂不比较',stale:'读数已过期，请刷新',offline:'连接待核实',unknown:'未取得硬件读数'}
   const steps={cache:'只放可重建、非敏感的产物。先确认目录不共享、可写且掉盘时能停建。',
     stage:'优先在素材所在的工作机处理，只回传结果。先核对数据访问权、工具链和传输耗时。',
@@ -252,8 +252,10 @@
     if(!plan.current.length)return '暂无有效读数，请刷新设备'
     const best=plan.options[0]
     if(!best)return modes[q.mode]+'暂无合适的单卷，核对挂载、权限和预留量'
+    const caution=q.mode==='stage'?(best.purpose==='workspace'?'仅作用户卷备选，先核对专用目录和配额。':'')+
+      (best.window==='later'?'当前或近期有任务，等空闲后复查。':best.window==='verify'?'计划读数不完整，请先核实空闲时段。':'仅容量初筛通过。'):''
     return name(best.device)+' · '+diskName(best)+' 可安排 '+amount(best.room)+
-      (q.gib?'，放入 '+q.gib+' GiB 后预算还剩 '+amount(best.room-Math.ceil(q.gib*1024)):'')
+      (q.gib?'，放入 '+q.gib+' GiB 后预算还剩 '+amount(best.room-Math.ceil(q.gib*1024)):'')+'。'+caution
   }
   function division(plan){
     const picks=['review','research','build','browser'].flatMap(k=>plan.top(k)?[kinds[k]+'可考虑 '+name(plan.top(k))]:[])
@@ -299,8 +301,9 @@
       const info=node('section','balance-host')
       const roles=d.tasks.map(t=>kinds[t.kind]).join('、')
       const reason=d.role==='coordinator'?'保留交互、调度与验收':d.role==='observer'?'仅观察，未开放执行权':
-        roles||reasons[rows()?.agent?.find(x=>x.device===d.device)?.reason]||'工作条件待核实'
-      info.append(item(name(d.device)+' · '+d.os,reason+' · CPU '+(d.cpu==null?'未知':d.cpu+'%')+' · 可用内存约 '+amount(d.available)+
+        roles||reasons[d.agentReason]||'工作条件待核实'
+      const queue=[d.running?'执行中 '+d.running+' 项':'',d.waiting?'待处理 '+d.waiting+' 项':'',d.dueSoon?'15 分钟内 '+d.dueSoon+' 项':''].filter(Boolean)
+      info.append(item(name(d.device)+' · '+d.os,[reason,...queue].join(' · ')+' · CPU '+(d.cpu==null?'未知':d.cpu+'%')+' · 可用内存约 '+amount(d.available)+
         (d.ac===false?' · 电池供电':'')+' · '+exact(new Date(d.at).toISOString()),btn('依据',()=>open('devices',d.device))))
       if(!d.disks.length)info.append(note('未取得分卷读数'))
       for(const x of d.disks){

@@ -167,7 +167,7 @@ pub fn build(live: &Live, loads: &[routing::Candidate]) -> Result<Value> {
         }
         resources.insert(&d.id, kinds);
     }
-    let balance = crate::balance::plan(live, &choices, time);
+    let balance = crate::balance::plan(live, &choices, loads, time);
     Ok(
         json!({"preview":true,"choices":choices,"resources":resources,"models":models,
         "operations":ledger.summary(time),"balance":balance}),

@@ -164,10 +164,16 @@
     const rows=(plan?.devices||[]).map(d=>d.state==='current'&&
       (!Number.isFinite(d.at)||d.at>now||now-d.at>60000)?{...d,state:'stale',tasks:[],disks:[]}:d)
     const current=rows.filter(d=>d.state==='current')
-    const disks=current.flatMap(d=>d.disks.map(x=>({...x,device:d.device})))
+    const disks=current.flatMap(d=>d.disks.map(x=>({...x,device:d.device,window:d.batchWindow,role:d.role})))
     const valid=gib===null||(Number.isFinite(gib)&&gib>0&&gib<=1048576)
-    const options=disks.filter(x=>valid&&['archive','cache','stage'].includes(mode)&&x.purpose===mode&&
-      x.volume.readonly!==true&&x.room>0&&x.room>=Math.ceil((gib||0)*1024)).sort((a,b)=>b.room-a.room)
+    const fit=x=>valid&&x.volume.readonly!==true&&x.room>0&&x.room>=Math.ceil((gib||0)*1024)
+    const windowRank=x=>({preview:0,verify:1,later:2}[x.window]??3)
+    const options=disks.filter(x=>{
+      if(!fit(x))return false
+      if(mode==='stage')return x.role==='worker'&&windowRank(x)<3&&['stage','workspace'].includes(x.purpose)
+      return ['cache','archive'].includes(mode)&&x.role==='coordinator'&&x.purpose===mode
+    }).sort((a,b)=>Number(a.purpose==='workspace')-Number(b.purpose==='workspace')||
+      windowRank(a)-windowRank(b)||b.room-a.room)
     const top=kind=>current.find(d=>d.role==='worker'&&d.tasks.some(t=>t.kind===kind&&t.rank===1))?.device
     return {valid,rows,current,options,top,pressure:disks.filter(x=>x.purpose==='pressure')}
   }
