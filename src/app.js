@@ -5,6 +5,7 @@
   const data = JSON.parse($('data').textContent)
   const boardLink=()=>/^#board\/([a-f0-9]{32})$/.exec(location.hash)?.[1]
   const openThreadOnLoad=boardLink()
+  const balanceOnLoad=location.hash==='#balance'
   const openBoardOnLoad=location.hash==='#board',openInboxOnLoad=location.hash==='#inbox'
   const live = data.live === true && location.protocol === 'http:'
   if(live){
@@ -1342,6 +1343,7 @@
       const target=location.hash.slice(1)
       if(boardLink()&&!document.querySelector('dialog[open]'))bench.openThread(boardLink())
       else if(target==='board'&&!document.querySelector('dialog[open]'))$('openBoard').click()
+      else if(target==='balance'&&!document.querySelector('dialog[open]'))bench.showBalance()
       else if(target==='inbox'&&!document.querySelector('dialog[open]'))$('inbox').click()
       else if(target==='attention')showWork('attention')
       else if(target==='migration')showSchedules('','','','',true)
@@ -1399,5 +1401,6 @@
   render()
   if(openInboxOnLoad)$('inbox').click()
   if(live&&openThreadOnLoad)bench.openThread(openThreadOnLoad)
+  else if(live&&balanceOnLoad)bench.showBalance()
   else if(openBoardOnLoad&&!$('openBoard').hidden)$('openBoard').click()
 })()

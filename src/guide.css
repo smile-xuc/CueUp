@@ -24,7 +24,18 @@
 .guide-inline .action{padding:5px 8px;font-size:12px}
 .guide-help{padding-top:15px;font-size:13px;color:var(--green)}
 .guide-help summary{cursor:pointer}
+.balance-host{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.balance-host .guide-row{border-bottom:0;padding-bottom:5px}
+.balance-disk{display:grid;grid-template-columns:minmax(145px,auto) 1fr auto;align-items:center;gap:10px;margin-top:7px;font-size:12px;color:var(--weak);font-variant-numeric:tabular-nums}
+.balance-disk meter{width:100%;min-width:0;height:10px}
+#suggestions .guide-controls:has(input[type=number]){margin:14px 0 0}
+#suggestions input[type=number]{min-width:0;flex:1;font-size:16px}
 @media(max-width:540px){
+ .balance-disk{grid-template-columns:1fr auto;gap:3px 6px}
+ .balance-disk meter{grid-row:2;grid-column:1 / -1}
+ #suggestions .guide-menu{display:flex;flex-wrap:nowrap;overflow:auto}
+ #suggestions .guide-menu .action{flex:none;padding-inline:9px}
+ #suggestions .guide-controls:has(input[type=number]) select{width:auto;min-width:0;max-width:48%}
  .guide-menu{display:grid;grid-template-columns:repeat(3,1fr);padding:7px}
  #suggestions .guide-menu button{padding:6px 2px;font-size:13px}
  #suggestions .dialog-body{padding:12px 14px}

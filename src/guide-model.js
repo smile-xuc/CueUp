@@ -153,7 +153,25 @@
     const requires={Rust:['rustc','cargo'],'Node.js':['node'],Python:['python3']}
     return ['git',...profile.tools.flatMap(k=>requires[k]||[])].filter(k=>!equipment.tools.includes(k))
   }
-  const api={missingTools,scanFolder,manifests,compareCost,classify,platforms,available,record,tendency,baseline,idleSample,overlaps,inspect,tips,accepted}
+  function balanceQuestion(text){
+    if(!/\bbalance\b|cueup\s*balance|资源(管家|分配|优化|调配)|资源.{0,5}(分配|调度)|(?:签名|私钥|密钥|会话).{0,6}(存哪|放哪)|怎么.{0,4}(分配资源|省空间)|硬盘|磁盘|存储|外置盘|数据盘|内置盘|空间(不够|不足|优化|分配|够吗|还剩)|省.{0,4}空间|少占.{0,4}空间|缓存.{0,12}(占|放|清|迁)|归档到|放(在)?哪.{0,6}盘|(?:\d|\s)(?:[gt]i?b|[gt])\s*.*(放哪|存哪|缓存|归档|批处理|暂存)|\bnas\b/i.test(text))return
+    const size=text.match(/(\d+(?:\.\d+)?)\s*([gt])(?:i?b)?(?![a-z])/i)
+    const mode=/密钥|签名|凭据|令牌|隐私|私人|私钥|敏感|会话|密码|\b(?:key|token)\b/i.test(text)?'private':
+      /归档|备份|[nN][aA][sS]/.test(text)?'archive':/批处理|数据盘|处理中心|转码/.test(text)?'stage':'cache'
+    return {mode,gib:size?Number(size[1])*(size[2].toLowerCase()==='t'?1024:1):null}
+  }
+  function placement(plan,mode,gib,now){
+    const rows=(plan?.devices||[]).map(d=>d.state==='current'&&
+      (!Number.isFinite(d.at)||d.at>now||now-d.at>60000)?{...d,state:'stale',tasks:[],disks:[]}:d)
+    const current=rows.filter(d=>d.state==='current')
+    const disks=current.flatMap(d=>d.disks.map(x=>({...x,device:d.device})))
+    const valid=gib===null||(Number.isFinite(gib)&&gib>0&&gib<=1048576)
+    const options=disks.filter(x=>valid&&['archive','cache','stage'].includes(mode)&&x.purpose===mode&&
+      x.volume.readonly!==true&&x.room>0&&x.room>=Math.ceil((gib||0)*1024)).sort((a,b)=>b.room-a.room)
+    const top=kind=>current.find(d=>d.role==='worker'&&d.tasks.some(t=>t.kind===kind&&t.rank===1))?.device
+    return {valid,rows,current,options,top,pressure:disks.filter(x=>x.purpose==='pressure')}
+  }
+  const api={balanceQuestion,placement,missingTools,scanFolder,manifests,compareCost,classify,platforms,available,record,tendency,baseline,idleSample,overlaps,inspect,tips,accepted}
   if(typeof module!=='undefined')module.exports=api
   else root.CueGuideModel=api
 })(globalThis)

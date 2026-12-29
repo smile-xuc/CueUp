@@ -8,6 +8,10 @@ CueUp 的本机服务仅监听 IPv4 回环地址。请使用自己的受信任�
 
 Run only trusted code on a private machine. Keep the server on loopback. Other local processes may access its data. Use least-privilege SSH accounts and synthetic reports in public discussions. Please report security issues privately.
 
+## CueUp Balance
+
+开启设备能力采集后，本机会收到分卷类别、总量、可用量及可核实的只读和加密标记。卷名、目录和设备标识留在受检机器。网页的开发占用统计只接受同源、空请求体和固定请求头，在管理机统计固定的目录，不接收客户端路径。返回的容量和负载只能作为预演依据，不能授予读写权限。公开报告和截图仍使用模拟数据。
+
 ## 对话与听写
 
 默认关闭模型网关。启用 `serve --chat` 后，本机进程可以调用该接口并消耗额度。浏览器逐次确认、来源和请求头检查无法防范本机恶意进程。仅在信任本机其他进程时启用。网关可看到用户批准的问题、状态摘要和至多三轮模型历史节选，保留策略由网关决定。凭据仅允许从私有管道读取。回复只作为文字展示，不会授权派单。不要在对话中填写凭据。

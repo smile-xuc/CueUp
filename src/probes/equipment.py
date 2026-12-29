@@ -135,10 +135,88 @@ elif system == "Windows":
     for name,path in [("edge","Microsoft/Edge/Application/msedge.exe"),("chrome","Google/Chrome/Application/chrome.exe")]:
         if any((Path(os.environ[k])/path).is_file() for k in ("ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA") if k in os.environ):
             tools.append(name)
+def volumes():
+    """Only mounted volumes. No paths, labels, mount sources or stable IDs leave this host."""
+    import plistlib
+    out = []
+    deadline = time.monotonic() + 1.8
+    def add(kind, total, avail, readonly=None, encrypted=None):
+        if 0 <= avail <= total and total >= 1048576 and len(out) < 12:
+            out.append(dict(kind=kind, total=total//1048576, free=avail//1048576,
+                            readonly=readonly, encrypted=encrypted))
+    def command(*args):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
+        return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=min(.65, remaining))
+    def usage(kind, root, readonly=None, encrypted=None):
+        u = shutil.disk_usage(root)
+        add(kind, u.total, u.free, readonly, encrypted)
+    if system == "Windows":
+        kernel = ctypes.windll.kernel32
+        mask = kernel.GetLogicalDrives()
+        maybe(lambda: usage("home",home))
+        for i in range(26):
+            drive = chr(65+i) + ":\\"
+            if mask & (1<<i) and drive.lower() != home.anchor.lower() and kernel.GetDriveTypeW(drive)==3:
+                maybe(lambda: usage("data",drive))
+        return out
+
+    # A network share can be slow or disconnected. Limit df and drop that sample on timeout.
+    def share(path, ro):
+        line = command("/bin/df","-kP",path).decode(errors="replace").splitlines()[-1]
+        match = re.search(r"\s+(\d+)\s+\d+\s+(\d+)\s+\d+%\s+/",line)
+        if match:
+            add("network",int(match[1])*1024,int(match[2])*1024,ro)
+    def info(path):
+        return plistlib.loads(command("/usr/sbin/diskutil","info","-plist",path))
+    root = {}
+    if system == "Darwin":
+        root = maybe(lambda: info("/System/Volumes/Data")) or {}
+        if root.get("MountPoint") and maybe(lambda: os.stat(root["MountPoint"]).st_dev) != home.stat().st_dev:
+            root = {}
+    maybe(lambda: usage("home",home,bool(os.statvfs(home).f_flag & os.ST_RDONLY),root.get("FileVault")))
+    if system == "Darwin":
+        seen = {root.get("APFSContainerReference")}
+        def local(path):
+            disk = info(path)
+            pool = disk.get("APFSContainerReference")
+            if disk.get("MountPoint") != path or disk.get("Internal") is not False or (pool and pool in seen):
+                return
+            usage("external",path,not disk.get("Writable",False),disk.get("FileVault"))
+            seen.add(pool)
+        lines = command("/sbin/mount").decode(errors="replace").splitlines()
+        for line in lines:
+            m = re.fullmatch(r"(.+) on (/Volumes/[^/]+) \(([^, )]+)(.*)\)",line)
+            if not m or time.monotonic() >= deadline:
+                continue
+            if m[3] in ("smbfs","nfs","afpfs"):
+                maybe(lambda: share(m[2],"read-only" in m[4]))
+            elif m[1].startswith("/dev/") and m[3] in ("apfs","hfs","exfat","msdos","ntfs"):
+                maybe(lambda: local(m[2]))
+    elif system == "Linux":
+        seen = {home.stat().st_dev}
+        for line in read("/proc/self/mountinfo").splitlines():
+            fields, _, fs = line.partition(" - ")
+            parts = fields.split()
+            path = parts[4].replace(r"\040"," ")
+            if not path.startswith(("/mnt/","/media/","/run/media/","/srv/")) or time.monotonic() >= deadline:
+                continue
+            ro = "ro" in parts[5].split(",")
+            if fs.split()[0] in ("nfs","nfs4","cifs","smb3"):
+                maybe(lambda: share(path,ro))
+            elif fs.split()[1].startswith("/dev/"):
+                dev = maybe(lambda: os.stat(path).st_dev)
+                if dev is not None and dev not in seen:
+                    maybe(lambda: usage("data",path,ro))
+                    seen.add(dev)
+    return out
+
 def label(x):
     if not x:
         return None
     return re.sub(r"[^A-Za-z0-9 ().+_-]","",x).strip()[:80] or None
 print(json.dumps(dict(os={"Darwin":"macOS"}.get(system,system), arch=arch, chip=label(chip), gpu=label(gpu),
-    cores=physical,threads=threads,memory=mem,available=free,disk=shutil.disk_usage(home).free//1048576,
+    cores=physical,threads=threads,memory=mem,available=free,disk=maybe(lambda:shutil.disk_usage(home).free//1048576),
+    volumes=maybe(volumes) or [],
     cpu=min(100,max(0,cpu)) if cpu is not None else None,ac=ac,idle=idle,tools=tools)))

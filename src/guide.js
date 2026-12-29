@@ -8,7 +8,7 @@
   const states={blocked:'不参与',verify:'待核实',wait:'等空闲',suggest:'可考虑'}
   const reasons={manager:'总调度保留交互和验收',observer:'仅观察，未授权执行',service:'服务设备不接计算任务',equipment:'缺少硬件读数，请核对采集权限',os:'目标系统不匹配',offline:'主助手不可用或状态已过期',stale:'刷新后再比较实时负载',tools:'目标工具链未齐，请核对项目依赖',browser:'尚未识别受支持的浏览器',scope:'需要单独核实执行环境并批准此类资源',reservation:'已有资源预留或预算不足',power:'使用电池，建议接通电源',pressure:'CPU 忙碌或可用内存不足',load:'尚未取得负载或可用内存',size:'内存总量不足',disk:'磁盘余量不足或未知',desktop:'请确认真实桌面无人操作',plans:'有正在运行或 15 分钟内开始的工作',match:'符合当前初筛条件，执行前仍需确认'}
   const kinds={browser:'浏览器验收',build:'Rust 构建',review:'代码审查',research:'资料整理',diagnose:'只读排查',agent:'日常助手任务',mac:'macOS · Rust 构建',windows:'Windows · 浏览器真机验证',linux:'Linux · 轻量检查',vm:'虚拟机工作',ci:'检查项目与 CI',models:'仅局域网推理',write:'对外写入与发布'}
-  const pages={suggest:'工作去向',ci:'项目与 CI',devices:'设备能力',routine:'巡检',log:'协作日志',prefs:'偏好'}
+  const pages={suggest:'工作去向',balance:'Balance',ci:'项目与 CI',devices:'设备能力',routine:'巡检',log:'协作日志',prefs:'偏好'}
   let page='suggest',kind='agent',project='',selected='',ci=null,ciTarget='',state={},nearby,content,menu
   let compareCloud=false,selection=0
   const empty=()=>({learn:false,items:[],saved:{},muted:{},idle:{}})
@@ -70,6 +70,8 @@
     return [e.chip||e.arch,e.cores?e.cores+' 核':null,amount(e.memory),fresh(e)&&!detail(d.id).equipmentFailed?'CPU '+(e.cpu==null?'未知':e.cpu+'%'):'负载待刷新'].filter(Boolean).join(' · ')
   }
   function summary(d){
+    const row=balanceData().rows.find(x=>x.device===d.id)
+    if(row?.disks.some(x=>x.purpose==='pressure'))return item('空间已低于预留量',headline(d),btn('查看分配',()=>open('balance')))
     return item('设备能力',headline(d),btn('查看',()=>open('devices',d.id)))
   }
   function hardware(){
@@ -95,6 +97,7 @@
       content.append(item(recent?'当前余量':'上次读数 · 不参与实时决策',
         '可用内存估计 '+amount(e.available)+' · 磁盘 '+amount(e.disk)+' · '+(e.ac==null?'供电未知':e.ac?'外接电源':'电池供电')+' · '+(e.idle==null?'桌面占用未知':e.idle?'空闲至少两分钟':'近期有交互')))
       content.append(note(exact(new Date(e.at).toISOString())+' 采集。工具路径及系统信号不能证明项目已通过验证。'))
+      if(live)content.append(item('CueUp Balance','比较工作机、外置盘和归档空间',btn('查看分配',()=>open('balance'))))
       const b=M.baseline(state.idle[selected]||[],e,Date.now())
       const on=Object.hasOwn(state.idle,selected)
       const body=b.recheck?'最近三个可比窗口均高于原中位数至少 10 个百分点，建议排查后台进程。':
@@ -232,7 +235,88 @@
       content.append(item(name(x.device)+' · '+states[x.decision],text,btn('依据',()=>open('devices',x.device))))
     }
   }
-  const views={devices:hardware,suggest,ci:projectCI,routine,log,prefs}
+  const modes={cache:'构建与缓存',stage:'批处理暂存',archive:'成品归档',private:'签名与隐私'}
+  const volumes={home:'用户卷',external:'外置卷',data:'数据卷',network:'网络卷'}
+  const purposes={cache:'非敏感缓存',stage:'就地处理待核验',archive:'归档待核验',workspace:'现有工作',protect:'保留给本机',observe:'仅观察',pressure:'余量偏低',readonly:'只读'}
+  const signals={service:'服务设备，不分配计算或存储',pending:'正在刷新，暂不比较',stale:'读数已过期，请刷新',offline:'连接待核实',unknown:'未取得硬件读数'}
+  const steps={cache:'只放可重建、非敏感的产物。先确认目录不共享、可写且掉盘时能停建。',
+    stage:'优先在素材所在的工作机处理，只回传结果。先核对数据访问权、工具链和传输耗时。',
+    archive:'只考虑已验收的成品和复现说明。核对 NAS 配额和权限，完成校验与试恢复，并保留独立备份。',
+    private:'密钥、签名、私人会话和活动数据库留在受保护的本机。核对加密和访问权限，排除共享目录。'}
+  let preview={mode:'cache',gib:null},measurement,updateProjection
+  const balanceData=(q=preview)=>M.placement(live?data().guide?.balance:null,q.mode,q.gib,Date.now())
+  const diskName=x=>volumes[x.volume.kind]+'（'+amount(x.volume.total)+'）'
+  function headlinePlan(plan,q){
+    if(q.mode==='private')return '敏感资料保留在原设备'
+    if(!plan.valid)return '请输入大于 0 且不超过 1,048,576 的 GiB 数值'
+    if(!plan.current.length)return '暂无有效读数，请刷新设备'
+    const best=plan.options[0]
+    if(!best)return modes[q.mode]+'暂无合适的单卷，核对挂载、权限和预留量'
+    return name(best.device)+' · '+diskName(best)+' 可安排 '+amount(best.room)+
+      (q.gib?'，放入 '+q.gib+' GiB 后预算还剩 '+amount(best.room-Math.ceil(q.gib*1024)):'')
+  }
+  function division(plan){
+    const picks=['review','research','build','browser'].flatMap(k=>plan.top(k)?[kinds[k]+'可考虑 '+name(plan.top(k))]:[])
+    return picks.length?picks.join('，')+'。':'目前没有通过初筛的专项工作机。'
+  }
+  async function measure(){
+    if(!live||measurement?.busy)return
+    measurement={busy:true};paint()
+    try{
+      const r=await fetch('/api/balance/caches',{method:'POST',headers:{'X-CueUp':'measure'},redirect:'error',signal:AbortSignal.timeout(6000)})
+      if(!r.ok)throw Error()
+      measurement=await r.json()
+    }catch{measurement={error:true}}
+    if(modal.open&&page==='balance')paint()
+  }
+  function balance(){
+    if(!live){content.append(call('CueUp Balance','请在本机工作台打开。离线报告不含实时容量和授权。'));return}
+    const plan=balanceData()
+    content.append(item('CueUp Balance · 资源管家','已测 '+plan.current.length+' 台电脑 · 只预演，不派单或移动文件',btn('刷新读数',()=>env.refresh(''))))
+    const type=select('文件用途',modes,preview.mode,v=>{preview.mode=v;paint()})
+    const size=node('input')
+    size.type='number';size.step='any';size.min='0';size.placeholder='预计占用 GiB'
+    size.setAttribute('aria-label','预计占用 GiB');size.value=preview.gib??''
+    size.disabled=preview.mode==='private'
+    const result=node('div');result.setAttribute('aria-live','polite')
+    const draw=()=>{
+      const p=balanceData()
+      result.replaceChildren(call(headlinePlan(p,preview),steps[preview.mode]))
+    }
+    updateProjection=draw
+    size.oninput=()=>{preview.gib=size.validity.badInput?NaN:size.value===''?null:size.valueAsNumber;draw()}
+    draw()
+    content.append(controls(type,size),result,note('每卷预留 10%，至少 10 GiB。按单卷比较，不合计。可用容量不代表写入权限。'))
+    if(plan.pressure.length)content.append(call('建议先控制新增占用',plan.pressure.map(x=>name(x.device)+' · '+diskName(x)).join('、')))
+    if(plan.current.length)content.append(item('任务分工',division(plan)+'各项独立评估，执行前需复核并发和项目权限。'))
+    const labels={runtime:'Codex 运行环境 · 保留离线能力',app:'Codex 应用缓存 · 先核对隐私',gradle:'Gradle 缓存 · 区分依赖与构建产物',xcode:'Xcode 构建目录 · 先分离签名和测试记录'}
+    content.append(item('本机开发占用',measurement?.busy?'正在统计…':measurement?.error?'统计未完成，请稍后再试。':
+      measurement?.caches?exact(new Date(measurement.at).toISOString())+' · 仅列出测到的同卷目录，占用不等于可释放量。':'按需统计 Codex、Gradle 和 Xcode 的目录大小，跳过外置链接。',btn('统计占用',measure)))
+    if(measurement?.caches?.length===0)content.append(note('未测到符合条件的目录。缺失、跨卷、权限受限或超时均跳过。'))
+    for(const entry of measurement?.caches||[])content.append(note(labels[entry.kind]+' · '+amount(entry.size)))
+    for(const d of plan.rows){
+      if(d.state!=='current'){content.append(item(name(d.device),signals[d.state]));continue}
+      const info=node('section','balance-host')
+      const roles=d.tasks.map(t=>kinds[t.kind]).join('、')
+      const reason=d.role==='coordinator'?'保留交互、调度与验收':d.role==='observer'?'仅观察，未开放执行权':
+        roles||reasons[rows()?.agent?.find(x=>x.device===d.device)?.reason]||'工作条件待核实'
+      info.append(item(name(d.device)+' · '+d.os,reason+' · CPU '+(d.cpu==null?'未知':d.cpu+'%')+' · 可用内存约 '+amount(d.available)+
+        (d.ac===false?' · 电池供电':'')+' · '+exact(new Date(d.at).toISOString()),btn('依据',()=>open('devices',d.device))))
+      if(!d.disks.length)info.append(note('未取得分卷读数'))
+      for(const x of d.disks){
+        const v=x.volume,row=node('div','balance-disk')
+        const meter=node('meter')
+        meter.min=0;meter.max=v.total;meter.value=v.total-v.free;meter.high=v.total-(x.reserve||0);meter.optimum=0
+        meter.setAttribute('aria-label',volumes[v.kind]+'已用容量')
+        row.append(node('span','',volumes[v.kind]+' · '+purposes[x.purpose]),meter,
+          node('span','',amount(v.free)+' 可用 / '+amount(v.total)+(v.encrypted===false?' · 未加密':'')))
+        info.append(row)
+      }
+      content.append(info)
+    }
+    content.append(note('读数保留 60 秒。未标示加密的卷请另行核实。签名、密钥和会话始终留在保护区。'))
+  }
+  const views={devices:hardware,suggest,balance,ci:projectCI,routine,log,prefs}
   function paint(){
     if(!modal.open)return
     const pos=content.scrollTop
@@ -241,7 +325,7 @@
   }
   function open(tab='suggest',id=''){
     page=tab;selected=id
-    if(!modal.open){modal.showModal();if(live)clock=setInterval(()=>{if(!document.hidden&&['suggest','devices'].includes(page))sync()},10000)}
+    if(!modal.open){modal.showModal();if(live)clock=setInterval(()=>{if(!document.hidden&&['suggest','devices','balance'].includes(page))sync()},10000)}
     paint();content.scrollTop=0
   }
   function compose(task,scope,options,boxes){
@@ -291,7 +375,9 @@
       }
       if(changed)save()
     }
-    if(modal.open&&page!=='ci'&&!modal.contains(document.activeElement?.closest('input')||null))paint()
+    if(modal.open&&page==='balance'&&content.contains(document.activeElement?.closest('input')||null)){
+      updateProjection?.()
+    }else if(modal.open&&page!=='ci'&&!modal.contains(document.activeElement?.closest('input')||null))paint()
   }
   const head=node('div','dialog-bar')
   head.append(glyph('tree'),node('h2','','工作建议'),button('关闭','close',()=>modal.close(),'action'))
@@ -307,6 +393,12 @@
   let clock
   modal.addEventListener('close',()=>clearInterval(clock))
   function recommend(text,project=''){
+    const query=M.balanceQuestion(text)
+    if(query){
+      const plan=balanceData(query)
+      const answer=live?[headlinePlan(plan,query),steps[query.mode],plan.current.length&&query.mode==='cache'?division(plan):'', '仅预演，未执行。'].filter(Boolean).join(' '):'离线报告不含实时读数，请在本机工作台打开 CueUp Balance。'
+      return {text:answer,balance:query}
+    }
     if(!/哪台|谁(能|可以|来|最适合|适合)|交给谁|推荐.*设备|分给谁/.test(text))return
     const k=M.classify(text)
     if(k==='models')return '仅局域网推理需要已核实的本地模型。请在工作建议里核对模型和任务，不会回退到云端。'
@@ -323,5 +415,5 @@
     const load=e&&fresh(e)&&Number.isFinite(e.cpu)&&Number.isFinite(e.available)?'，CPU '+e.cpu+'%，可用内存 '+amount(e.available):''
     return kinds[k]+'可以优先考虑 '+name(pick.device)+'。'+basis[k]+load+'。'+why+'仅建议，未派单。'
   }
-  return {summary,open,sync,compose,recommend}
+  return {summary,open,sync,compose,recommend,showBalance:q=>{if(q)preview={...q};open('balance')}}
 }

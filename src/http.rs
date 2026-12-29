@@ -227,6 +227,24 @@ impl Desk {
                     Err(_) => error(502),
                 }
             }
+            (&Method::POST, "/api/balance/caches") => {
+                if !one(h, "x-cueup", "measure")
+                    || !one(h, "origin", &self.origin)
+                    || h.contains_key("transfer-encoding")
+                    || (h.contains_key("content-length") && !one(h, "content-length", "0"))
+                {
+                    return error(403);
+                }
+                static MEASURE: Semaphore = Semaphore::const_new(1);
+                let Ok(_permit) = MEASURE.try_acquire() else {
+                    return error(429);
+                };
+                response(
+                    200,
+                    "application/json",
+                    crate::balance::caches().await.to_string(),
+                )
+            }
             (&Method::POST, "/api/nearby") => {
                 if !one(h, "x-cueup", "discover")
                     || !one(h, "origin", &self.origin)
@@ -736,6 +754,17 @@ mod tests {
                 403,
             ),
             (request("GET", "/api/live"), 403),
+            (
+                request("POST", "/api/balance/caches").header("X-CueUp", "measure"),
+                403,
+            ),
+            (
+                request("POST", "/api/balance/caches")
+                    .header("Origin", &desk.origin)
+                    .header("X-CueUp", "measure")
+                    .header("Content-Length", "8"),
+                403,
+            ),
             (
                 request("GET", "/api/live")
                     .header("X-CueUp", "status")

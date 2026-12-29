@@ -10,7 +10,9 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ![Team overview with synthetic devices and schedules](overview.png)
 
-## Current development build · v0.3.0-dev.28
+## Current development build · v0.3.0-dev.29
+
+**CueUp Balance** compares eligible workers and available room on individual volumes. Open Balance under work suggestions to preview a build cache, batch staging or archive, or measure selected local development directories on demand. No transfers, cleanup or job dispatch are performed.
 
 The inbox separates incident recovery from follow-up progress. For new monitored incidents, expand the failure details to check timings, retry counts and any step or HTTP status the source reported. A peer review can confirm the checks, raise an objection or flag missing evidence.
 

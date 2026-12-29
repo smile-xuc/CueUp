@@ -326,6 +326,7 @@
         row.append(author)
       }
       row.append(node('p','',msg.text))
+      if(msg.balance&&live)row.append(button('查看资源分配','tree',()=>env.showBalance(msg.balance),'cue-ref'))
       if(msg.pending)row.append(button('停止等待','stop',()=>{
         if(inflight?.message===msg){interrupt();draw(false)}
       },'cue-ref'))
@@ -510,7 +511,7 @@
     const dest=M.resolve(ctx,scope,text)
     if(dest.error){voice.textContent=dest.error;return}
     const suggestion=env.recommend?.(text,ctx.items.find(t=>t.id===dest.scope.task)?.project)
-    const response=suggestion?{text:suggestion,view:''}:M.answer({...ctx,inspecting:[...checks.keys()]},dest.scope,text)
+    const response=suggestion?{text:suggestion.text||suggestion,balance:suggestion.balance,view:''}:M.answer({...ctx,inspecting:[...checks.keys()]},dest.scope,text)
     if(response.model&&inflight){
       voice.textContent='模型仍在回答上一条问题。已保留草稿，期间可以查询状态或准备任务。'
       return
@@ -539,7 +540,7 @@
     }else if(response.plan){
       say('收到。我先准备任务单，核对后再交给工作机。')
       approval={kind:'handoff',plan:response.plan,preview:response.body,label:response.text,prompt:text}
-    }else say(response.text,{refs:response.refs})
+    }else say(response.text,{refs:response.refs,balance:response.balance})
     if(approval)Object.assign(approval,{key:M.key(scope),expires:Date.now()+120000})
     open()
   }

@@ -7,6 +7,25 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum VolumeKind {
+    Home,
+    External,
+    Data,
+    Network,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Volume {
+    pub kind: VolumeKind,
+    pub total: u64,
+    pub free: u64,
+    pub readonly: Option<bool>,
+    pub encrypted: Option<bool>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Equipment {
@@ -19,6 +38,8 @@ pub struct Equipment {
     pub memory: Option<u64>,
     pub available: Option<u64>,
     pub disk: Option<u64>,
+    #[serde(default)]
+    pub volumes: Vec<Volume>,
     pub cpu: Option<u8>,
     pub ac: Option<bool>,
     pub idle: Option<bool>,
@@ -29,6 +50,17 @@ pub struct Equipment {
 impl Equipment {
     fn parse(data: &[u8]) -> Result<Self> {
         let mut r: Self = serde_json::from_slice(data)?;
+        ensure!(
+            r.volumes.len() <= 12
+                && r.volumes
+                    .iter()
+                    .filter(|v| v.kind == VolumeKind::Home)
+                    .count()
+                    <= 1
+                && r.volumes
+                    .iter()
+                    .all(|v| v.total > 0 && v.free <= v.total && v.total < (1 << 42))
+        );
         ensure!(
             matches!(r.os.as_str(), "Windows" | "Linux" | "macOS")
                 && matches!(
@@ -109,6 +141,26 @@ pub async fn identity(row: &Target) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn storage_samples_are_bounded_and_anonymous() {
+        let mut data = serde_json::to_value(Equipment {
+            os: "Linux".into(),
+            arch: "arm64".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let ok = |v: &serde_json::Value| Equipment::parse(&serde_json::to_vec(v).unwrap()).is_ok();
+        let volume = serde_json::json!({"kind":"network","free":0,"total":8192});
+        data["volumes"] = serde_json::json!([volume]);
+        assert!(ok(&data));
+        data["volumes"][0]["free"] = 9000.into();
+        assert!(!ok(&data));
+        data["volumes"][0] = volume.clone();
+        data["volumes"][0]["path"] = "unexpected".into();
+        assert!(!ok(&data));
+        data["volumes"] = serde_json::json!(vec![volume; 13]);
+        assert!(!ok(&data));
+    }
     #[test]
     fn only_typed_facts_and_fresh_readings() {
         let mut eq = Equipment {

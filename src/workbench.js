@@ -884,7 +884,7 @@
   const board=window.CueBoard({...env,toast,glyph,button,tool,face,label,compose,botBy,byID,
     tasks,canAssign,rows:()=>all})
   $('sideBoard').onclick=()=>board.open()
-  const dialogue=window.CueDialogue({...env,recommend:guidance.recommend,glyph,button,logo,compose,onMap,face,label,
+  const dialogue=window.CueDialogue({...env,recommend:guidance.recommend,showBalance:guidance.showBalance,glyph,button,logo,compose,onMap,face,label,
     navigate:id=>$(id).click(),
     context:()=>({...getData(),rows:all,items:tasks.items(),live,version:versionText,
       pins:tasks.pins(),deferred:t=>!!tasks.notice(t)?.until,watchFor,
@@ -1086,7 +1086,7 @@
       e.preventDefault();mode='map';$('overview').click();$('findBot').focus()
     }
   })
-  return {update,openThread:id=>board.open('',null,id),remember:tasks.remember,task:tasks.task,schedule:tasks.schedule,storageKey,name:eventName,
+  return {update,showBalance:guidance.showBalance,openThread:id=>board.open('',null,id),remember:tasks.remember,task:tasks.task,schedule:tasks.schedule,storageKey,name:eventName,
     discuss:j=>{const t=tasks.items().find(t=>t.id===window.CueTaskModel.jobKey(j));if(t)dialogue.inspect(t);else toast('同名或过期计划，请先核对来源')},
     sync:()=>{readLocal();render()},reset:()=>{board.reset();dialogue.reset();tasks.reset();closePanel();entered=false;profiles=[];mode='map';expandedDevice='';toolsPage(false,false);$('sideTeam').open=true;$('findBot').value=''}}
 }

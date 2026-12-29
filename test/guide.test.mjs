@@ -6,6 +6,31 @@ import G from '../src/guide-model.js'
 import Desk from '../src/model.js'
 
 const now=Date.UTC(2026,0,1)
+test('Balance 按用途和单卷余量预演，敏感资料不外移',()=>{
+  const q=G.balanceQuestion
+  assert.deepEqual(q('把 1.5 TB 的成品归档到 NAS'),{mode:'archive',gib:1536})
+  assert.deepEqual(q('100 GiB 缓存放哪里'),{mode:'cache',gib:100})
+  assert.equal(q('可以把签名和 Key 归档到 NAS 吗').mode,'private')
+  assert.equal(q('资源分配，谁有数据盘做批处理').mode,'stage')
+  assert.equal(q('谁可以做代码审查'),undefined)
+  const disk=(purpose,room,readonly=false)=>({purpose,room:room*1024,volume:{readonly}})
+  const plan={devices:[
+    {device:'one',role:'coordinator',state:'current',at:now,tasks:[],
+      disks:[disk('cache',50),disk('cache',100),disk('archive',500),disk('cache',600,true)]},
+    {device:'two',role:'worker',state:'current',at:now,tasks:[{kind:'review',rank:1}],disks:[disk('stage',150)]},
+    {device:'three',role:'observer',state:'offline',tasks:[],disks:[disk('cache',900)]}
+  ]}
+  const check=(mode,size,t=now)=>G.placement(plan,mode,size,t)
+  assert.equal(check('cache',101).options.length,0)
+  assert.equal(check('cache',100).options.length,1)
+  assert.equal(check('private',5).options.length,0)
+  assert.equal(check('cache',-1).valid,false)
+  assert.equal(check('stage',150).options[0].device,'two')
+  assert.equal(check('archive',null).top('review'),'two')
+  assert.equal(check('archive',100,now+60001).top('review'),undefined)
+  assert.equal(check('cache',null,now-1).options.length,0)
+  assert.equal(check('archive',500,now+60000).options.length,1)
+})
 test('a preference cannot activate a blocked, future or stale candidate',()=>{
   const rows={agent:[
     {device:'one',decision:'suggest',at:now-60000},
