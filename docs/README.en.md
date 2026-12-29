@@ -10,7 +10,9 @@ A local-first workspace for your computers, AI assistants and projects. See what
 
 ![Team overview with synthetic devices and schedules](overview.png)
 
-## Current development build · v0.3.0-dev.29
+## Current development build · v0.3.0-dev.30
+
+**Recovery after a timeout.** For new, read-only cooperation turns, CueUp keeps listening on the original connection and checks interrupted reservations during its existing survey. A confirmed exit, a matching closed Hermes session with no matching running process, or a subsequent worker reboot can release the reservation. The coordination log records why. Recovery never replays a prompt or marks the work accepted. Ordinary dispatch, writes and ambiguous outcomes still require review.
 
 **CueUp Balance** compares eligible workers and available room on individual volumes. Open Balance under work suggestions to preview a build cache, batch staging or archive, or measure selected local development directories on demand. No transfers, cleanup or job dispatch are performed.
 

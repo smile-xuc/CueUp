@@ -1,5 +1,6 @@
 //! Local arbitration applies only to work admitted through CueUp. A timeout cannot
-//! prove that a remote operation stopped. Unknown outcomes retain their reservation.
+//! prove that a remote operation stopped. Unknown outcomes require independent evidence.
+pub(crate) mod recovery;
 use crate::{
     config::{self, Target},
     model::{id, now},
@@ -90,6 +91,10 @@ impl Request {
 }
 #[derive(Serialize, Deserialize, Debug)]
 struct Entry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    watch: Option<recovery::Watch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    released_by: Option<recovery::Evidence>,
     #[serde(default)]
     exclusive: bool,
     request: Request,
@@ -189,6 +194,8 @@ impl Ledger {
             self.entries.insert(
                 r.action.clone(),
                 Entry {
+                    watch: None,
+                    released_by: None,
                     exclusive: false,
                     request: r.clone(),
                     host: policy.host(&r.device).into(),
@@ -230,13 +237,16 @@ impl Ledger {
     }
     pub fn summary(&self, time: i64) -> Value {
         let mut items: Vec<_> = self.entries.values().collect();
-        items.sort_by_key(|e| std::cmp::Reverse(e.generation));
         let pending = |e: &&Entry| matches!(e.phase.as_str(), "held" | "unknown" | "review");
         let latest: BTreeMap<_, _> = self
             .events
             .iter()
             .map(|event| (event.generation, event.at))
             .collect();
+        // A recently released old turn should appear alongside today's activity.
+        items.sort_by_cached_key(|e| {
+            std::cmp::Reverse((latest.get(&e.generation).copied(), e.generation))
+        });
         let log = items
             .iter()
             .copied()
@@ -253,8 +263,14 @@ impl Ledger {
                 } else {
                     &e.request.resource
                 };
-                json!({"id":e.generation, "device":e.request.device, "resource":resource,
-                    "state":state,"at":latest.get(&e.generation)})
+                let mut row=json!({"id":e.generation, "device":e.request.device, "resource":resource,
+                    "state":state,"at":latest.get(&e.generation)});
+                if let Some(proof)=e.released_by {
+                    row["releasedBy"]=json!(proof);
+                } else if e.watch.is_some() && matches!(state,"unknown"|"expired") {
+                    row["recoverable"]=json!(true);
+                }
+                row
             })
             .collect::<Vec<_>>();
         json!(log)
@@ -295,7 +311,7 @@ pub fn inspect(args: &[&str]) -> Result<Value> {
 }
 // A cooperative turn also excludes ordinary CueUp dispatch on the same host.
 // This internal admission path cannot be selected with --resource.
-pub(crate) fn autonomous(device: &str, action: &str) -> Result<Lease> {
+pub(crate) fn autonomous(device: &str, action: &str, watch: recovery::Watch) -> Result<Lease> {
     let policy = Policy::get()?;
     store::edit(LEDGER, |l: &mut Ledger| {
         ensure!(l.idle_host(&policy, device), "host busy");
@@ -306,10 +322,9 @@ pub(crate) fn autonomous(device: &str, action: &str) -> Result<Lease> {
                 now(),
             )?
             .remove(0);
-        l.entries
-            .get_mut(action)
-            .context("missing lease")?
-            .exclusive = true;
+        let entry = l.entries.get_mut(action).context("missing lease")?;
+        entry.exclusive = true;
+        entry.watch = Some(watch);
         Ok(lease)
     })
 }

@@ -196,13 +196,20 @@
     for(const g of r.peaks)content.append(item(name(g[0].device)+' · '+exact(new Date(g[0].time).toISOString()),g.map(x=>x.name).join('、')+'。可评估错峰，保留原计划。'))
     if(live)content.append(btn('查看所有计划',()=>{modal.close();$('schedules').click()}))
   }
+  function releaseNote(op){
+    const proof={notStarted:'派出前已取消',lateExit:'超时后等到了原命令退出',commandExit:'原命令已异常退出',sessionEnded:'已核对会话结束及进程退出',reboot:'已核实设备在中断后重启'}
+    if(op.releasedBy&&proof[op.releasedBy])return '占用已自动解除 · '+proof[op.releasedBy]+'。未重派，未标记成功。'
+    if(op.recoverable)return '仍保留占用。协作巡检会在授权范围内核对结束证据，不会重复派单。'
+    if(['unknown','expired','review'].includes(op.state))return '请先在原入口核实结束状态，再由管理机解除占用。'
+    return ''
+  }
   function log(){
     const names={held:'已预留',review:'待核对写入',unknown:'结果待核实',expired:'租约超时 · 保留占用',verified:'人工核实',stopped:'已确认停止',reply:'已回复'}
     const resource={device:'整机独占',agent:'助手',write:'独占写入',inference:'推理',desktop:'独占桌面',build:'构建',vm:'虚拟机'}
     const ops=data().guide?.operations
     content.append(call('共享资源与写入记录',ops?'只覆盖经过 CueUp 声明的资源。原生入口和未声明的外部操作无法强制互斥。':'未取得协调日志，不能推断资源空闲。'))
     if(!ops?.length)content.append(note('暂无可显示记录。'))
-    for(const op of ops||[])content.append(item('#'+op.id+' · '+name(op.device)+' · '+resource[op.resource],names[op.state]+' · '+exact(new Date(op.at).toISOString())+(['unknown','expired','review'].includes(op.state)?'。先查原入口，核实结果后由管理机解除占用。':'')))
+    for(const op of ops||[])content.append(item('#'+op.id+' · '+name(op.device)+' · '+resource[op.resource],[names[op.state],exact(new Date(op.at).toISOString()),releaseNote(op)].filter(Boolean).join(' · ')))
   }
   function prefs(){
     if(!live){content.append(note('离线模式不使用真实偏好。'));return}
@@ -275,6 +282,14 @@
     if(!live){content.append(call('CueUp Balance','请在本机工作台打开。离线报告不含实时容量和授权。'));return}
     const plan=balanceData()
     content.append(item('CueUp Balance · 资源管家','已测 '+plan.current.length+' 台电脑 · 只预演，不派单或移动文件',btn('刷新读数',()=>env.refresh(''))))
+    const operations=data().guide?.operations||[]
+    const blocked=operations.filter(op=>['unknown','expired','review'].includes(op.state))
+    const released=operations.filter(op=>op.releasedBy&&Date.now()-op.at<86400000)
+    if(blocked.length||released.length){
+      const entry=blocked[0]||released[0]
+      content.append(item(blocked.length?blocked.length+' 项占用待核实':'近期已自动解除占用',
+        name(entry.device)+' · '+releaseNote(entry),btn('协作日志',()=>open('log'))))
+    }
     const type=select('文件用途',modes,preview.mode,v=>{preview.mode=v;paint()})
     const size=node('input')
     size.type='number';size.step='any';size.min='0';size.placeholder='预计占用 GiB'

@@ -7,6 +7,17 @@ use tokio::{
     time::timeout,
 };
 
+// SSH reserves 255 for transport errors. A foreground command returning a
+// different failure status has exited, even though its output is unusable.
+#[derive(Debug)]
+pub(crate) struct UnsuccessfulExit;
+impl std::fmt::Display for UnsuccessfulExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("unsuccessful exit")
+    }
+}
+impl std::error::Error for UnsuccessfulExit {}
+
 /// Kill the child on cancellation, timeout or excess output. Never echo its stderr.
 pub async fn run(
     mut command: Command,
@@ -35,7 +46,11 @@ pub async fn run(
     };
     let work = async {
         let (_, out) = tokio::try_join!(write, read)?;
-        ensure!(child.wait().await?.success());
+        let status = child.wait().await?;
+        if matches!(status.code(), Some(1..=254)) {
+            return Err(UnsuccessfulExit.into());
+        }
+        ensure!(status.success());
         Ok::<_, anyhow::Error>(out)
     };
     timeout(Duration::from_secs(seconds), work).await?

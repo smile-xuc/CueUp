@@ -3,6 +3,7 @@
 pub(crate) mod conversation;
 mod evidence;
 mod explore;
+mod recovery;
 mod repair;
 pub(crate) mod research;
 use super::*;
@@ -784,15 +785,19 @@ async fn agent_call<T>(
         (cmd.to_string(), 120)
     };
     let id = Uuid::new_v4().simple().to_string();
-    let lease = guard::autonomous(&r.id, &id)?;
-    let raw = lease
-        .run(false, async {
+    let raw = recovery::turn(
+        grant,
+        r,
+        &id,
+        recovery::Invocation::Assistant,
+        (cmd, prompt, timeout, 65536),
+        || {
             permitted(grant, r)?;
             check()?;
-            store::edit(STATE, |p| reserve_turn(p, grant, r, now()))?;
-            ssh(r, &cmd, prompt.as_bytes(), timeout, 65536).await
-        })
-        .await?;
+            store::edit(STATE, |p| reserve_turn(p, grant, r, now()))
+        },
+    )
+    .await?;
     let ans = parse(r.profile, &raw)?;
     store::edit(STATE, |p: &mut State| {
         ensure!(p.grant == grant && p.matches(r));
@@ -863,10 +868,15 @@ async fn python(grant: &str, r: &Target, code: &str) -> Result<Vec<u8>> {
         Profile::OpenClaw => "python -I -B -",
         _ => bail!("not enrolled"),
     };
-    let lease = guard::autonomous(&r.id, &Uuid::new_v4().simple().to_string())?;
-    let out = lease
-        .run(false, ssh(r, cmd, code.as_bytes(), 15, 256))
-        .await?;
+    let out = recovery::turn(
+        grant,
+        r,
+        &Uuid::new_v4().simple().to_string(),
+        recovery::Invocation::Probe,
+        (cmd.into(), code.into(), 15, 256),
+        || permitted(grant, r),
+    )
+    .await?;
     Ok(out)
 }
 async fn isolate(grant: &str, r: &Target, patch: &Repair, verify: bool) -> Result<()> {
@@ -1629,6 +1639,9 @@ pub(crate) async fn watch(scans: Arc<Refresh>, rows: Vec<Target>) {
         }
         grant.clone_from(&p.grant);
         next = tokio::time::Instant::now() + Duration::from_secs(PERIOD);
+        // Inspect in-doubt reservations before choosing free workers, even if
+        // another team member is unavailable and the survey cannot complete.
+        recovery::sweep(&rows, &p).await;
         let failed = cycle(&scans, &rows, &p, &mut readings).await.is_err();
         if failed {
             readings.clear();

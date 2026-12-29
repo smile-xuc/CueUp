@@ -429,13 +429,15 @@ async fn papers(plan: &Plan, r: &Target, topic: &Topic, primary: &str) -> Result
         json!(primary),
         include_str!("literature.py")
     );
-    let lease = guard::autonomous(&r.id, &Uuid::new_v4().simple().to_string())?;
-    let raw = lease
-        .run(false, async {
-            plan.check()?;
-            ssh(r, cmd, script.as_bytes(), 50, 128_000).await
-        })
-        .await?;
+    let raw = recovery::turn(
+        &plan.enrollment,
+        r,
+        &Uuid::new_v4().simple().to_string(),
+        recovery::Invocation::Probe,
+        (cmd.into(), script, 50, 128_000),
+        || plan.check(),
+    )
+    .await?;
     let rows: Vec<Paper> = serde_json::from_slice(&raw)?;
     ensure!(
         rows.len() <= 4
