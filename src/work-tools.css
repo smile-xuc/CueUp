@@ -1,3 +1,7 @@
+.batch-check{border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0;font-size:13px;overflow-wrap:anywhere}
+.batch-check .task-subhead{margin:0 0 6px}
+.batch-check>p:not(.help){display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;border-top:1px solid var(--line);padding-top:8px;margin:8px 0 0}
+.batch-check>p span:last-child{color:var(--weak);font-variant-numeric:tabular-nums}
 .work-buttons,.work-cmd{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .work-cmd:hover{background:var(--mint);border-radius:8px}
 .work-buttons{margin:16px 0 8px}

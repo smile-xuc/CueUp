@@ -21,6 +21,11 @@ fn evaluate(
         "mac" => ("macOS", "build", 4096, &["cargo", "rustc", "git"]),
         "linux" => ("Linux", "build", 2048, &["git", "node"]),
         "windows" => ("Windows", "desktop", 2048, &[]),
+        "browser" => ("", "desktop", 2048, &[]),
+        "build" => ("", "build", 4096, &["cargo", "rustc", "git"]),
+        "review" => ("", "agent", 1024, &["git"]),
+        "research" => ("", "agent", 1024, &["python3"]),
+        "diagnose" => ("", "agent", 512, &[]),
         "vm" => ("", "vm", 8192, &[]),
         _ => ("", "agent", 256, &[]),
     };
@@ -39,7 +44,7 @@ fn evaluate(
     if tools.iter().any(|t| !e.has(t)) {
         return ("verify", "tools", 0);
     }
-    if kind == "windows"
+    if matches!(kind, "windows" | "browser")
         && !["edge", "chrome", "firefox", "chromium"]
             .iter()
             .any(|t| e.has(t))
@@ -83,7 +88,10 @@ pub fn build(live: &Live, loads: &[routing::Candidate]) -> Result<Value> {
     let p = Policy::get()?;
     let ledger = guard::status()?;
     let mut choices = BTreeMap::new();
-    for kind in ["agent", "mac", "linux", "windows", "vm"] {
+    for kind in [
+        "agent", "mac", "linux", "windows", "vm", "browser", "build", "review", "research",
+        "diagnose",
+    ] {
         let mut options = vec![];
         for (d, info) in live.snapshot.devices.iter().zip(&live.checks) {
             let (decision, reason, rank) = match d.node.as_ref().map(|n| n.role) {
@@ -233,6 +241,11 @@ mod tests {
         assert_eq!(check("windows", &d, &load, &policy), "os");
         assert_eq!(check("mac", &d, &load, &policy), "tools");
         d.equipment.as_mut().unwrap().tools = vec!["git".into(), "cargo".into(), "rustc".into()];
+        assert_eq!(check("diagnose", &d, &load, &policy), "match");
+        assert_eq!(check("browser", &d, &load, &policy), "browser");
+        assert_eq!(check("review", &d, &load, &policy), "match");
+        assert_eq!(check("build", &d, &load, &policy), "scope");
+        assert_eq!(check("research", &d, &load, &policy), "tools");
         assert_eq!(check("mac", &d, &load, &policy), "scope");
         policy.workers.entry("lab".into()).or_default().allow = vec!["build".into()];
         assert_eq!(check("mac", &d, &load, &policy), "match");

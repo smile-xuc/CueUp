@@ -1,5 +1,5 @@
 //! Schema shared by online responses, offline reports and the native CLI.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -350,6 +350,66 @@ pub struct Call {
         deserialize_with = "present"
     )]
     pub reason: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub attempt_details: Option<Vec<Attempt>>,
+}
+
+// The source may describe each failed attempt, never include service URLs,
+// exception text or arguments. The array's order supplies the attempt number.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Attempt {
+    pub step: Step,
+    pub elapsed_ms: u32,
+    pub reason: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub http_status: Option<u16>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Read,
+    Connect,
+    Inference,
+    Decode,
+    Validate,
+    Deliver,
+}
+pub(crate) fn valid_reason(reason: &str) -> bool {
+    matches!(
+        reason,
+        "timeout"
+            | "rate_limit"
+            | "auth"
+            | "network"
+            | "invalid_json"
+            | "inference_or_json"
+            | "unknown"
+    )
+}
+pub(crate) fn valid_attempts(
+    details: Option<&[Attempt]>,
+    count: u16,
+    total_ms: i64,
+    reason: Option<&str>,
+) -> bool {
+    let Some(list) = details else { return true };
+    !list.is_empty()
+        && list.len() <= 16
+        && list.len() == usize::from(count)
+        && list.iter().all(|a| {
+            valid_reason(&a.reason) && a.http_status.is_none_or(|s| (400..=599).contains(&s))
+        })
+        && list.iter().map(|v| i64::from(v.elapsed_ms)).sum::<i64>() <= total_ms
+        && reason.is_none_or(|r| r == "unknown" || list.last().is_some_and(|v| v.reason == r))
 }
 impl Lane {
     fn validate(&self, at: i64) -> Result<()> {
@@ -383,17 +443,17 @@ impl Lane {
                 failures += 1;
             }
             if let Some(reason) = &e.reason {
+                ensure!(e.state == "failed" && valid_reason(reason));
+            }
+            if let Some(details) = &e.attempt_details {
+                let end = stamp(e.finished_at.as_deref().context("missing attempt end")?)?;
                 ensure!(
                     e.state == "failed"
-                        && matches!(
-                            reason.as_str(),
-                            "timeout"
-                                | "rate_limit"
-                                | "auth"
-                                | "network"
-                                | "invalid_json"
-                                | "inference_or_json"
-                                | "unknown"
+                        && valid_attempts(
+                            Some(details),
+                            e.attempts,
+                            end - start,
+                            e.reason.as_deref()
                         )
                 );
             }
@@ -668,7 +728,7 @@ impl Snapshot {
                             .strip_prefix("cli-")
                             .is_some_and(crate::sessions::identifier)
                 );
-                context.validate()?;
+                context.validate(&r.state)?;
             }
             match (&r.started_at, &r.recorded_at) {
                 (None, None) => (),

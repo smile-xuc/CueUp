@@ -6,11 +6,20 @@
     if(/仅(局域网|本地)|本地模型|lan.only/i.test(s))return 'models'
     if(/发布|签名|外发|发送邮件|合并\s*pr|\brelease\b|\bdeploy\b/i.test(s))return 'write'
     if(/pull.request|外部\s*pr|公开\s*pr|github.actions|\bci\b/i.test(s))return 'ci'
-    if(/windows|edge浏览器|缩放|真机|win32/i.test(s))return 'windows'
     if(/虚拟机|\bvm\b/i.test(s))return 'vm'
+    if(/浏览器|网页验收|网页测试|playwright/i.test(s))return /windows|edge浏览器|win32/i.test(s)?'windows':'browser'
+    if(/审查代码|代码审查|代码评审|看\s*diff|code.review/i.test(s))return 'review'
+    if(/资料研究|查文献|资料整理|研究资料|整理资料|文献调研/.test(s))return 'research'
+    if(/只读诊断|故障排查|排查故障|排查异常|查故障|查报错/.test(s))return 'diagnose'
+    if(/rust|cargo/i.test(s))return /macos|mac 构建/i.test(s)?'mac':'build'
+    if(/windows|缩放|真机|win32/i.test(s))return 'windows'
     if(/linux|wayland|ubuntu/i.test(s))return 'linux'
     if(/macos|xcode|mac 构建/i.test(s))return 'mac'
     return 'agent'
+  }
+  function platforms(s){
+    return [['Windows',/windows|win32|edge浏览器/i],['macOS',/macos|xcode|\bmac\b/i],['Linux',/linux|ubuntu|wayland/i]]
+      .filter(([,pattern])=>pattern.test(s)).map(([os])=>os)
   }
   function available(rows,kind,preferred,now){
     const list=(rows?.[kind]||[]).map(x=>x.decision==='suggest'&&(!Number.isFinite(x.at)||now-x.at>60000||x.at>now)
@@ -144,7 +153,7 @@
     const requires={Rust:['rustc','cargo'],'Node.js':['node'],Python:['python3']}
     return ['git',...profile.tools.flatMap(k=>requires[k]||[])].filter(k=>!equipment.tools.includes(k))
   }
-  const api={missingTools,scanFolder,manifests,compareCost,classify,available,record,tendency,baseline,idleSample,overlaps,inspect,tips,accepted}
+  const api={missingTools,scanFolder,manifests,compareCost,classify,platforms,available,record,tendency,baseline,idleSample,overlaps,inspect,tips,accepted}
   if(typeof module!=='undefined')module.exports=api
   else root.CueGuideModel=api
 })(globalThis)

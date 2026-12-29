@@ -179,6 +179,18 @@
     if(r.until)body.append(button('暂缓至 '+exact(r.until)+' · 立即唤醒','clock',()=>defer(t),'action'))
     const c=t.run?.context
     if(c)body.append(node('h3','task-subhead',({branch:'旁支',run:'独立会话',resume:'接续'})[c.kind]+' · 批次 '+c.batch.slice(0,6)))
+    const card=O.acceptance(t,ctx.items())
+    if(card){
+      const box=node('section','batch-check')
+      box.append(node('h3','task-subhead','批次验收 · '+card.reported+'/'+card.expected),node('strong','',card.label))
+      for(const item of card.rows){
+        const row=node('p')
+        row.append(node('span','',item.name),node('span','',[item.version,({pass:'自报通过',fail:'未通过',missing:'缺检查报告',waiting:'待回执'})[item.state]].filter(Boolean).join(' · ')))
+        box.append(row)
+      }
+      box.append(help('只汇总本批助手的报告。验收前请核对原始结果。'))
+      body.append(box)
+    }
     if(c?.comparison)body.append(help(({same:'本批次回复文字相同。',different:'本批次回复有差异。',partial:'本批次有目标结果未明，避免重复派单。'})[c.comparison]+'原文请在派单端核对。'))
     if(c?.detached&&live)body.append(command('取回后台结果','inbox','cueup follow '+c.batch))
     const peers=O.related(t,ctx.items())

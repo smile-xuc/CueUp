@@ -82,6 +82,11 @@ pub enum Human {
         revision: usize,
         text: String,
     },
+    Withdraw {
+        id: String,
+        revision: usize,
+        question: usize,
+    },
     Approve {
         id: String,
         revision: usize,
@@ -386,6 +391,18 @@ fn apply(board: &mut Board, keys: &HashSet<String>, action: Human) -> Result<Val
                     task,
                 },
             );
+        }
+        Withdraw {
+            id,
+            revision,
+            question,
+        } => {
+            let t = board
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or_else(|| anyhow::anyhow!("unknown thread"))?;
+            ensure!(t.visible(keys) && t.events.len() == revision);
+            return autonomy::conversation::withdraw(t, question);
         }
         FollowUp { id, revision, text } => {
             return autonomy::conversation::ask_more(board, keys, &id, revision, text);

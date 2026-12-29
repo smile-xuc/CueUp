@@ -180,3 +180,35 @@ test('已恢复的讨论继续追问，只有对应的真实回执能显示为�
   assert.equal(Board.phase(t),'submit')
   assert.equal(Board.attention(t),false)
 })
+
+test('无当前监测时仍能展示故障现场，未留证的旧帖不虚构步骤',()=>{
+  const t=incident()
+  assert.equal(Story.observation(t,null,'A1',clock).unknown,true)
+  t.automation.failure={durationMs:2000,attempts:1,reason:'timeout',attemptDetails:[
+    {step:'connect',elapsedMs:1600,httpStatus:504,reason:'timeout'}]}
+  const obs=Story.observation(t,null,'A1',clock)
+  assert.match(obs.title,/超时/)
+  const trace=Story.evidence(obs.snapshot)
+  assert.match(trace.steps[0],/连接服务.*504/)
+  assert.match(trace.summary,/2 秒/)
+  assert.match(Story.evidence({durationMs:25,attempts:2}).summary,/步骤未记录/)
+  assert.equal(Story.review(t,id=>id),'')
+  t.automation.review='objection'
+  assert.match(Story.review(t,id=>id),/lab:main.*desk:main.*有保留/)
+  delete t.events[2].receipt
+  assert.equal(Story.review(t,id=>id),'')
+})
+test('撤回排队问题后，较晚返回的回答应排在最上面，原帖状态独立',()=>{
+  const t=incident(),p={enabled:true,conversationEnabled:true,workers:[{id:'lab'}],pausedProjects:[t.project]}
+  assert.equal(Board.canFollow(t,p),false)
+  t.events.push({actor:'human',text:'第二条',kind:'note',at:200})
+  t.followups=[{question:5,state:'working',updatedAt:160},{question:6,state:'withdrawn',updatedAt:210}]
+  assert.match(Board.threadStatus(t).chat,/撤回.*1 条处理中/)
+  t.events.push({actor:t.to,kind:'note',at:230,text:'这是第一条答复',receipt:'abc'})
+  Object.assign(t.followups[0],{state:'answered',reply:7,updatedAt:230})
+  assert.equal(Board.latestAt(t),230)
+  assert.equal(Story.exchange(t).reply.text,'这是第一条答复')
+  assert.equal(Story.turns(t,{},false).find(r=>r.text==='第二条').label,'已撤回')
+  assert.equal(Board.threadStatus(t).need,true)
+  assert.match(Board.threadStatus(t).chat,/已回复/)
+})

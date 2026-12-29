@@ -231,7 +231,12 @@
       fields(r, ['id','title','project','device','source','state','evidence','metrics','startedAt','recordedAt','bot','context'])
       if(r.context!==undefined){
         const c=r.context,hex=v=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v)
-        fields(c,['kind','batch','parent','origin','comparison','detached','cue'])
+        fields(c,['kind','batch','parent','origin','comparison','detached','cue','expected','report'])
+        expect(c.expected===undefined||c.kind==='run'&&Number.isInteger(c.expected)&&c.expected>=2&&c.expected<=8,'批次目标数无效')
+        if(c.report!==undefined){
+          fields(c.report,['version','check'])
+          expect(c.expected&&r.state==='review'&&typeof c.report.version==='string'&&/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/.test(c.report.version)&&['pass','fail'].includes(c.report.check),'验收报告无效')
+        }
         expect(c.cue===undefined||hex(c.cue),'对话关联无效')
         expect((c.detached===undefined||typeof c.detached==='boolean')&&(c.comparison===undefined||c.kind==='run'&&['same','partial','different'].includes(c.comparison)),'批次状态无效')
         expect(r.source==='desk'&&r.bot&&/^cli-[0-9a-f]{32}$/.test(r.id)&&hex(c.batch)&&
@@ -388,6 +393,23 @@
     invalid_json:['返回内容无法解析为 JSON','在来源设备核对输出格式、截断和字段约束。'],
     unknown:['原因未记录','按设备、路径编号和开始时间查找来源记录，先确认调用结果。']
   }
+  const attemptSteps=Object.freeze({read:'读取数据',connect:'连接服务',inference:'模型调用',decode:'解析结果',validate:'校验结果',deliver:'投递结果'})
+  function validAttempts(e){
+    const a=e.attemptDetails
+    if(a===undefined)return true
+    if(!Array.isArray(a)||!a.length||a.length>16||a.length!==e.attempts||!e.finishedAt||e.state!=='failed')return false
+    let total=0
+    for(const step of a){
+      fields(step,['step','reason','elapsedMs','httpStatus'])
+      if(typeof step.step!=='string'||!Object.hasOwn(attemptSteps,step.step)||
+        typeof step.reason!=='string'||!Object.hasOwn(failureReasons,step.reason)||
+        !Number.isSafeInteger(step.elapsedMs)||step.elapsedMs<0||
+        (step.httpStatus!==undefined&&(!Number.isInteger(step.httpStatus)||step.httpStatus<400||step.httpStatus>599)))return false
+      total+=step.elapsedMs
+    }
+    return total<=Date.parse(e.finishedAt)-Date.parse(e.startedAt)&&
+      (e.reason===undefined||e.reason==='unknown'||a.at(-1).reason===e.reason)
+  }
   function incident(lane){
     const failures=lane.events.filter(e=>e.state==='failed')
     const last=failures[0]
@@ -416,9 +438,9 @@
       if(l.lastInputAt && at-Date.parse(l.lastInputAt)<=m.windowMinutes*60000)fresh++
       let prev=at,errors=0
       for(const e of l.events){
-        fields(e,['startedAt','finishedAt','state','reason','attempts'])
+        fields(e,['startedAt','finishedAt','state','reason','attempts','attemptDetails'])
         const began=Date.parse(e.startedAt)
-        expect(stamp(e.startedAt) && began<=prev && began>=at-86400000 &&
+        expect(validAttempts(e) && stamp(e.startedAt) && began<=prev && began>=at-86400000 &&
           typeof e.state==='string' && Object.hasOwn(eventLabels,e.state) && Number.isInteger(e.attempts) && e.attempts>=1 && e.attempts<=999 &&
           (e.finishedAt===null?e.state!=='ok':e.state!=='running' && stamp(e.finishedAt) && Date.parse(e.finishedAt)>=began && Date.parse(e.finishedAt)<=at+30000) &&
           (e.reason===undefined || (e.state==='failed' && typeof e.reason==='string' && Object.hasOwn(failureReasons,e.reason))),'调用记录无效')
@@ -476,7 +498,7 @@
     steps.push('核对时区、输入范围、输出去向和验收标准。','经授权后先单次试运行，对照原计划验收输出。','切换前保留回退方案，停用原计划后再启用目标计划，核对首次结果。')
     return {needs:needs.map(k=>dependencies[k]),steps,service}
   }
-  const api = { engines,botText,validateBot,botsFor,botRuns,quickMatches,canPrepare,handoff,eventLabels,incident,failureReasons,executionRows,migrationPlan,teamRows, state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview,
+  const api = { engines,botText,validateBot,botsFor,botRuns,quickMatches,canPrepare,handoff,eventLabels,incident,attemptSteps,validAttempts,failureReasons,executionRows,migrationPlan,teamRows, state, source, check, validate, filter, summary, channels, signals, activityRows, monitorState, overview,
     brand,display,safeTitle,validateSchedules,scheduleRows,scheduleSummary,scheduleNames,projectRows,workQueue,workAdvice }
   if (typeof module !== 'undefined') module.exports = api
   else root.Desk = api

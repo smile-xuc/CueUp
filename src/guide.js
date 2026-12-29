@@ -7,7 +7,7 @@
   const storage='cueup.advice.v1'
   const states={blocked:'不参与',verify:'待核实',wait:'等空闲',suggest:'可考虑'}
   const reasons={manager:'总调度保留交互和验收',observer:'仅观察，未授权执行',service:'服务设备不接计算任务',equipment:'缺少硬件读数，请核对采集权限',os:'目标系统不匹配',offline:'主助手不可用或状态已过期',stale:'刷新后再比较实时负载',tools:'目标工具链未齐，请核对项目依赖',browser:'尚未识别受支持的浏览器',scope:'需要单独核实执行环境并批准此类资源',reservation:'已有资源预留或预算不足',power:'使用电池，建议接通电源',pressure:'CPU 忙碌或可用内存不足',load:'尚未取得负载或可用内存',size:'内存总量不足',disk:'磁盘余量不足或未知',desktop:'请确认真实桌面无人操作',plans:'有正在运行或 15 分钟内开始的工作',match:'符合当前初筛条件，执行前仍需确认'}
-  const kinds={agent:'日常助手任务',mac:'macOS · Rust 构建',windows:'Windows · 浏览器真机验证',linux:'Linux · 轻量检查',vm:'虚拟机工作',ci:'检查项目与 CI',models:'仅局域网推理',write:'对外写入与发布'}
+  const kinds={browser:'浏览器验收',build:'Rust 构建',review:'代码审查',research:'资料整理',diagnose:'只读排查',agent:'日常助手任务',mac:'macOS · Rust 构建',windows:'Windows · 浏览器真机验证',linux:'Linux · 轻量检查',vm:'虚拟机工作',ci:'检查项目与 CI',models:'仅局域网推理',write:'对外写入与发布'}
   const pages={suggest:'工作去向',ci:'项目与 CI',devices:'设备能力',routine:'巡检',log:'协作日志',prefs:'偏好'}
   let page='suggest',kind='agent',project='',selected='',ci=null,ciTarget='',state={},nearby,content,menu
   let compareCloud=false,selection=0
@@ -33,9 +33,13 @@
   const fresh=e=>e&&Date.now()>=e.at&&Date.now()-e.at<=60000
   const rows=()=>live?data().guide?.choices:null
   const key=(p,k)=>window.CueTaskModel.key(['preference',p.trim(),k])
-  function list(p,k){
+  function list(p,k,request=""){
     const preferred=p&&state.saved[key(p,k)]
-    return M.available(rows(),k,preferred,Date.now())
+    const systems=M.platforms(request)
+    const offered=rows()?.[k]||[]
+    const list=systems.length?offered.map(x=>systems.some(os=>facts(x.device)?.os!==os)
+      ?{...x,decision:'blocked',reason:'os'}:x):offered
+    return M.available({[k]:list},k,preferred,Date.now())
   }
   const amount=n=>Number.isFinite(n)?+(n/1024).toFixed(1)+' GiB':'未知'
   const btn=(label,fn,cls='action')=>button(label,'',fn,cls)
@@ -245,7 +249,7 @@
     let explicit=false,tracked=false,skip=false
     const draw=()=>{
       line.replaceChildren()
-      const k=M.classify(task.value),p=scope.value.trim(),sid=key(p,k),choices=list(p,k)
+      const k=M.classify(task.value),p=scope.value.trim(),sid=key(p,k),choices=list(p,k,task.value)
       const eligible=choices.candidates.map(x=>x.device).filter(id=>options.some(o=>o.d.id===id))
       const muted=state.muted[sid]
       const active=choices.pick?.device
@@ -255,7 +259,7 @@
       const checked=options.filter((o,i)=>boxes[i].checked)
       if(active&&checked.length===0)line.append(btn('选用',()=>{
         const i=options.findIndex(o=>o.d.id===active&&o.b.id==='main')
-        if(i>=0&&list(p,k).pick?.device===active){boxes[i].checked=true;boxes[i].dispatchEvent(new Event('input',{bubbles:true}));draw()}
+        if(i>=0&&list(p,k,task.value).pick?.device===active){boxes[i].checked=true;boxes[i].dispatchEvent(new Event('input',{bubbles:true}));draw()}
       }))
       const picked=checked.length===1?checked[0].d.id:null
       if(pattern)line.append(note('最近 '+pattern.total+' 次中有 '+pattern.count+' 次选了 '+name(pattern.device)+'。是否记住这个项目的选择？'))
@@ -271,7 +275,7 @@
     return {line,draw,record:targets=>{
       const k=M.classify(task.value),p=scope.value.trim()
       if(skip||tracked||!explicit||!p||!state.learn||targets.length!==1)return
-      const eligible=list(p,k).candidates.map(x=>x.device).filter(id=>options.some(o=>o.d.id===id))
+      const eligible=list(p,k,task.value).candidates.map(x=>x.device).filter(id=>options.some(o=>o.d.id===id))
       state.items=M.record(state.items,key(p,k),k,eligible,targets[0].d.id,Date.now())
       tracked=true;save()
     }}
@@ -302,5 +306,22 @@
   window.addEventListener('storage',e=>{if(live&&e.key===storage){state=read();sync()}})
   let clock
   modal.addEventListener('close',()=>clearInterval(clock))
-  return {summary,open,sync,compose}
+  function recommend(text,project=''){
+    if(!/哪台|谁(能|可以|来|最适合|适合)|交给谁|推荐.*设备|分给谁/.test(text))return
+    const k=M.classify(text)
+    if(k==='models')return '仅局域网推理需要已核实的本地模型。请在工作建议里核对模型和任务，不会回退到云端。'
+    if(k==='write')return '发布、签名或外发需要先核对唯一写入者和授权，不能按设备空闲程度决定。'
+    if(k==='ci')return '请先在工作建议的「项目与 CI」核对工作流、仓库信任和托管覆盖。'
+    if(k==='agent')return /编译|构建/.test(text)?'请说明要用的工具链和目标系统，例如「哪台适合 Rust 构建」。':undefined
+    if(M.platforms(text).length>1)return '这项工作涉及多个系统。请分开核对每个平台的候选设备。'
+    const {pick,list:all}=list(project,k,text)
+    const basis={browser:'识别到浏览器，桌面空闲',windows:'Windows 浏览器可用，桌面空闲',mac:'已识别 Git、Cargo 和 rustc',linux:'已识别 Git 和 Node',build:'已识别 Git、Cargo 和 rustc',review:'已识别 Git，需另核对仓库访问权',research:'已识别 Python 3，资料访问权需另核对',diagnose:'主助手可用，需另核对日志权限',vm:'满足虚拟机资源要求'}
+    const other=all.find(o=>o.decision!=='suggest'&&!['manager','service','observer'].includes(o.reason))
+    const why=other?name(other.device)+' 暂不推荐，'+reasons[other.reason]+'。':''
+    if(!pick)return kinds[k]+'暂时没有合格的工作机。'+(why||'请先刷新设备状态。')
+    const e=facts(pick.device)
+    const load=e&&fresh(e)&&Number.isFinite(e.cpu)&&Number.isFinite(e.available)?'，CPU '+e.cpu+'%，可用内存 '+amount(e.available):''
+    return kinds[k]+'可以优先考虑 '+name(pick.device)+'。'+basis[k]+load+'。'+why+'仅建议，未派单。'
+  }
+  return {summary,open,sync,compose,recommend}
 }

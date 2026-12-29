@@ -884,7 +884,7 @@
   const board=window.CueBoard({...env,toast,glyph,button,tool,face,label,compose,botBy,byID,
     tasks,canAssign,rows:()=>all})
   $('sideBoard').onclick=()=>board.open()
-  const dialogue=window.CueDialogue({...env,glyph,button,logo,compose,onMap,face,label,
+  const dialogue=window.CueDialogue({...env,recommend:guidance.recommend,glyph,button,logo,compose,onMap,face,label,
     navigate:id=>$(id).click(),
     context:()=>({...getData(),rows:all,items:tasks.items(),live,version:versionText,
       pins:tasks.pins(),deferred:t=>!!tasks.notice(t)?.until,watchFor,

@@ -509,7 +509,8 @@
     const ctx=context()
     const dest=M.resolve(ctx,scope,text)
     if(dest.error){voice.textContent=dest.error;return}
-    const response=M.answer({...ctx,inspecting:[...checks.keys()]},dest.scope,text)
+    const suggestion=env.recommend?.(text,ctx.items.find(t=>t.id===dest.scope.task)?.project)
+    const response=suggestion?{text:suggestion,view:''}:M.answer({...ctx,inspecting:[...checks.keys()]},dest.scope,text)
     if(response.model&&inflight){
       voice.textContent='模型仍在回答上一条问题。已保留草稿，期间可以查询状态或准备任务。'
       return

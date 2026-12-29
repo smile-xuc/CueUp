@@ -240,3 +240,9 @@
 .turn-quote{margin:8px 0;padding:2px 10px;border-left:2px solid #97b9aa;color:var(--weak);font-size:13px;line-height:1.6}
 .turn-target{font-size:12px;color:var(--weak);overflow-wrap:anywhere}
 .board-reply .board-actions{justify-content:flex-end}
+.board-item small.mail-answer{font-size:12px;line-height:1.45;color:#386554}
+.turn-cancel{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.turn-cancel span{flex:1;min-width:100px;font-size:13px;color:#52675c;overflow-wrap:anywhere}
+.turn-cancel .board-link{min-height:40px}
+.board-evidence{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.board-evidence summary{font-weight:550;line-height:1.6}

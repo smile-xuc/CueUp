@@ -50,6 +50,31 @@
     tabs.splice(tabs.indexOf(target)+Number(after),0,source)
     state.tabs=tabs
   }
+  // Count distinct device and Bot pairs from the exact batch only.
+  function acceptance(t,items){
+    const c=t.run?.context
+    if(t.run?.source!=='desk'||c?.kind!=='run'||!c.expected)return null
+    const group=items.filter(x=>x.run?.source==='desk'&&x.run.context?.batch===c.batch)
+    const targets=new Set(),receipts=new Set(),versions=new Set(),rows=[]
+    let inconsistent=false,failed=0,reported=0
+    for(const x of group){
+      const r=x.run,meta=r.context,key=r.device+':'+r.bot
+      if(x.ambiguous||r.project!==t.run.project||r.device!==x.d.id||meta.kind!=='run'||meta.expected!==c.expected||targets.has(key)||receipts.has(r.id)){
+        inconsistent=true;continue
+      }
+      targets.add(key);receipts.add(r.id)
+      const report=r.state==='review'?meta.report:null
+      if(report){versions.add(report.version);reported++;if(report.check==='fail')failed++}
+      rows.push({name:x.d.name+' · '+r.bot,version:report?.version,state:report?.check||(r.state==='review'?'missing':'waiting')})
+    }
+    const flags=[]
+    if(inconsistent||rows.length>c.expected)flags.push('批次记录冲突')
+    if(versions.size>1)flags.push('版本不一致')
+    if(failed)flags.push(failed+' 项未通过')
+    if(reported<c.expected)flags.push('缺 '+(c.expected-reported)+' 份报告')
+    if(c.comparison==='partial')flags.push('有回执待核实')
+    return {rows,expected:c.expected,reported,label:flags.join(' · ')||'版本一致，各端自报通过，待验收'}
+  }
   function related(t,items){
     const c=t.run?.context
     return items.filter(x=>x.id!==t.id&&(
@@ -89,7 +114,7 @@
     return {version:1,state:M.restore(state,items),view:layout(view),snapshot,
       notices:Object.fromEntries(items.filter(t=>record(notices[t.id])).map(t=>[t.id,record(notices[t.id])]))}
   }
-  const api={id,sync,buckets,record,layout,move,related,reference,seal,unseal,pack}
+  const api={id,sync,buckets,record,layout,move,related,acceptance,reference,seal,unseal,pack}
   if(typeof module!=='undefined')module.exports=api
   else root.CueOrganizer=api
 })(globalThis)

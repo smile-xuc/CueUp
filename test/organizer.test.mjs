@@ -108,3 +108,30 @@ test('portable encrypted layouts reject tampering, drop drafts and match by task
   await assert.rejects(O.unseal(file,phrase))
   await assert.rejects(O.seal(bundle,'short'))
 })
+
+test('验收只对照同一批次的独立目标，不把一致的回答视为通过',()=>{
+  const batch=id()
+  const item=(device,version,check='pass')=>({d:{id:device,name:device},run:{source:'desk',bot:'main',id:'cli-'+id(),device,state:'review',project:'Example',context:{kind:'run',batch,expected:2,comparison:'same',report:version?{version,check}:undefined}}})
+  const a=item('lab','1.0.0'),b=item('desk','1.1.0','fail'),other=item('other','1.0.0')
+  other.run.context.batch=id()
+  assert.match(O.acceptance(a,[a,other]).label,/缺 1/)
+  assert.match(O.acceptance(a,[a,b]).label,/版本不一致.*未通过/)
+  assert.match(O.acceptance(a,[a,item('lab','1.0.0')]).label,/冲突/)
+  assert.match(O.acceptance(a,[a,item('desk')]).label,/缺 1/)
+  assert.match(O.acceptance(a,[a,item('desk','1.0.0')]).label,/待验收/)
+  assert.equal(a.run.state,'review')
+})
+
+test('导入验收报告只接受有限版本和通过或失败，拒绝附带正文',()=>{
+  const db=sample(),base=db.runs[0]
+  const r={...base,id:'cli-'+id(),state:'review',context:{kind:'run',batch:id(),expected:2,report:{version:'1.2.3',check:'pass'}}}
+  db.runs.push(r)
+  D.validate(db)
+  for(const report of [{version:'01.2.3'},{version:'1.2.3-foo'},{check:'approved'},{text:'raw'}]){
+    const bad=structuredClone(db)
+    Object.assign(bad.runs.at(-1).context.report,report)
+    assert.throws(()=>D.validate(bad))
+  }
+  r.state='accepted'
+  assert.throws(()=>D.validate(db))
+})

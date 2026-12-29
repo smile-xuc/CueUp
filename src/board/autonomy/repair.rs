@@ -114,7 +114,11 @@ pub(super) async fn catch_up(
         if !ready(&scans.read(), r) || !guard::status()?.idle_host(&policy, &r.id) {
             continue;
         }
-        if !current(&p.grant, r) {
+        if !current(&p.grant, r)
+            || store::read::<State>(STATE)?
+                .project_epoch(&t.project)
+                .is_none()
+        {
             continue;
         }
         let Ok(Some(fault)) = inspect(&p.grant, r, s).await else {
@@ -244,7 +248,7 @@ pub(super) fn install(grant: &str, s: &Signal, patch: &Repair) -> Result<bool> {
         return Ok(false);
     }
     store::edit(STATE, |p: &mut State| {
-        if !allowed(p, grant, r) {
+        if !allowed(p, grant, r) || p.project_epoch(&s.project).is_none() {
             return Ok(false);
         }
         p.policies.insert(

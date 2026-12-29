@@ -163,3 +163,25 @@ test('optimized builds differ from publishing and signing',()=>{
   assert.equal(ci('gh release create sample').sign,true)
   assert.equal(ci('codesign sample').sign,true)
 })
+
+test('区分五种任务，单写者、CI 和本地推理限制优先',()=>{
+  for(const [query,kind] of [['浏览器验收','browser'],['编译 Rust','build'],['只读诊断','diagnose'],['整理资料','research'],['代码审查','review'],['发布 Rust 构建','write'],['仅局域网代码审查','models'],['CI 浏览器验收','ci']])
+    assert.equal(G.classify('哪台适合'+query),kind)
+})
+test('失败尝试仅允许封闭字段、顺序一致的原因和范围内的用时',()=>{
+  const a={step:'inference',elapsedMs:900,httpStatus:504,reason:'timeout'}
+  const e={state:'failed',startedAt:new Date(now).toISOString(),finishedAt:new Date(now+1000).toISOString(),attempts:1,reason:'timeout',attemptDetails:[a]}
+  assert.ok(Desk.validAttempts(e))
+  assert.equal(Desk.validAttempts({...e,attempts:2}),false)
+  for(const bad of [{step:'command'},{reason:'network'},{elapsedMs:1001},{httpStatus:200}])
+    assert.equal(Desk.validAttempts({...e,attemptDetails:[{...a,...bad}]}),false)
+  assert.throws(()=>Desk.validAttempts({...e,attemptDetails:[{...a,raw:'text'}]}))
+})
+
+test('操作系统约束和待核对的工具链分开判断',()=>{
+  assert.equal(G.classify('哪台 Linux 可以做浏览器验收'),'browser')
+  assert.deepEqual(G.platforms('哪台 Linux 可以做浏览器验收'),['Linux'])
+  assert.equal(G.classify('Windows 上编译 Rust'),'build')
+  assert.deepEqual(G.platforms('macOS 和 Windows 验收'),['Windows','macOS'])
+  assert.equal(G.classify('构建项目'),'agent')
+})

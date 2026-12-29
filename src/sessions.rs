@@ -1,5 +1,5 @@
 //! Only the coordinator CLI can start work. A receipt is a lookup key, never
-//! authorization. Transcripts remain at the runtime, replies stay in memory.
+//! authorization. Only a structured version and pass/fail may accompany a batch receipt.
 use crate::{
     config::{self, Profile, Target},
     dispatch, journal,
@@ -36,6 +36,10 @@ pub struct Context {
     kind: String,
     batch: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<CheckReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin: Option<String>,
@@ -54,9 +58,50 @@ pub fn identifier(s: &str) -> bool {
 fn uuid() -> String {
     Uuid::new_v4().simple().to_string()
 }
+// A deliberately small, optional report. No free text, URLs, or raw tool output.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckReport {
+    version: String,
+    check: Check,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Check {
+    Pass,
+    Fail,
+}
+impl CheckReport {
+    fn valid(&self) -> bool {
+        let mut parts = self.version.split('.');
+        (0..3).all(|_| {
+            parts.next().is_some_and(|s| {
+                (1..=5).contains(&s.len())
+                    && s.bytes().all(|c| c.is_ascii_digit())
+                    && (s.len() == 1 || !s.starts_with('0'))
+            })
+        }) && parts.next().is_none()
+    }
+    fn parse(text: &str) -> Option<Self> {
+        if text.len() > 128 {
+            return None;
+        }
+        serde_json::from_str::<Self>(text).ok().filter(Self::valid)
+    }
+}
 impl Context {
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, state: &str) -> Result<()> {
+        ensure!(self.report.is_none() || state == "review");
         ensure!(identifier(&self.batch) && self.origin.as_deref().is_none_or(spaces::key));
+        ensure!(
+            self.expected
+                .is_none_or(|n| self.kind == "run" && (2..=8).contains(&n))
+        );
+        ensure!(
+            self.report
+                .as_ref()
+                .is_none_or(|r| self.expected.is_some() && r.valid())
+        );
         ensure!(self.cue.as_deref().is_none_or(identifier));
         ensure!(self.comparison.as_deref().is_none_or(|s|self.kind=="run"&&matches!(s,"same"|"different"|"partial")));
         match (self.kind.as_str(), self.parent.as_deref()) {
@@ -94,8 +139,7 @@ fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     file.sync_data()?;
     Ok(())
 }
-fn load(dir: &Path, id: &str) -> Result<Ticket> {
-    ensure!(identifier(id));
+fn read_private<T: serde::de::DeserializeOwned>(dir: &Path, id: &str) -> Result<T> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -108,8 +152,13 @@ fn load(dir: &Path, id: &str) -> Result<Ticket> {
             && meta.mode() & 0o077 == 0
             && meta.uid() == unsafe { libc::getuid() }
     );
-    let t: Ticket = serde_json::from_reader(file.take(4097))?;
-    t.context.validate()?;
+    Ok(serde_json::from_reader(file.take(4097))?)
+}
+fn load(dir: &Path, id: &str) -> Result<Ticket> {
+    ensure!(identifier(id));
+    let t: Ticket = read_private(dir, id)?;
+    ensure!(t.context.report.is_none());
+    t.context.validate("ticket")?;
     ensure!(identifier(&t.session) && t.project.as_deref().is_none_or(journal::allowed));
     Ok(t)
 }
@@ -125,6 +174,13 @@ pub fn annotate(db: &mut Snapshot) {
             && r.bot.as_ref() == Some(&t.bot)
         {
             let mut c = t.context;
+            c.report = if c.expected.is_some() && r.state == "review" {
+                read_private::<CheckReport>(&dir, &format!("{id}.check"))
+                    .ok()
+                    .filter(CheckReport::valid)
+            } else {
+                None
+            };
             c.comparison = ["same", "different", "partial"]
                 .into_iter()
                 .find(|tag| dir.join(format!("{}.{tag}", c.batch)).is_file())
@@ -161,6 +217,8 @@ fn prepare<'a>(
         kind: args[0].into(),
         cue,
         batch: batch.into(),
+        expected: None,
+        report: None,
         parent: None,
         origin: None,
         comparison: None,
@@ -171,6 +229,7 @@ fn prepare<'a>(
         ["run", rest @ ..] => {
             let n = rest.iter().take_while(|s| !s.starts_with("--")).count();
             ensure!((1..=8).contains(&n));
+            context.expected = (n > 1).then_some(n);
             let mut project = None;
             for opt in rest[n..].chunks(2) {
                 match opt {
@@ -272,8 +331,15 @@ impl Turn<'_> {
             .and_then(|raw| dispatch::reply(self.target.profile, &raw));
         let phase = if result.is_ok() { "reply" } else { "unknown" };
         journal::record(&self.receipt, &t.device, phase, None, None)?;
-        if result.is_ok() {
-            save(&dir.join(format!("{}.ok", self.receipt)), b"ok")?
+        if let Ok(text) = &result {
+            save(&dir.join(format!("{}.ok", self.receipt)), b"ok")?;
+            // A missing optional report must never downgrade a delivered reply.
+            if t.context.expected.is_some()
+                && let Some(report) = CheckReport::parse(text)
+                && let Ok(data) = serde_json::to_vec(&report)
+            {
+                let _ = save(&dir.join(format!("{}.check", self.receipt)), &data);
+            }
         }
         result
     }
@@ -444,6 +510,26 @@ mod tests {
         ]"#,
         )
         .unwrap()
+    }
+    #[test]
+    fn optional_batch_reports_reject_free_text_and_do_not_grant_acceptance() {
+        for raw in [
+            r#"{"version":"01.2.3","check":"pass"}"#,
+            r#"{"version":"1.2.3","check":"yes"}"#,
+            r#"{"version":"1.2.3","check":"pass","note":"text"}"#,
+        ] {
+            assert!(CheckReport::parse(raw).is_none());
+        }
+        let rows = rows();
+        let turns = prepare(&rows, &["run", "lab:main", "pc:main"], &uuid(), None).unwrap();
+        let mut context = turns[0].ticket.context.clone();
+        assert_eq!(context.expected, Some(2));
+        context.report = CheckReport::parse(r#"{"version":"1.2.3","check":"pass"}"#);
+        assert!(context.report.is_some());
+        context.validate("review").unwrap();
+        assert!(context.validate("accepted").is_err());
+        context.expected = None;
+        assert!(context.validate("review").is_err());
     }
     #[test]
     fn blocked_batch_does_not_invent_replies_or_receipts() {

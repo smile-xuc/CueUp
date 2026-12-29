@@ -1,6 +1,7 @@
 //! Finite, explicitly enrolled cooperation. Only the in-process scanner can
 //! construct a Signal. No text from an HTTP request, title or reply is executable.
 pub(crate) mod conversation;
+mod evidence;
 mod explore;
 mod repair;
 pub(crate) mod research;
@@ -34,6 +35,7 @@ struct State {
     unmetered: bool,
     repair: bool,
     conversation: i64,
+    projects: BTreeMap<String, ProjectGate>,
     policies: BTreeMap<String, repair::Policy>,
     fixes: BTreeMap<String, repair::Outcome>,
     grant: String,
@@ -53,7 +55,29 @@ fn identity(r: &Target) -> Result<String> {
     }
     Ok(hash(&identity))
 }
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectGate {
+    paused: bool,
+    generation: u64,
+}
 impl State {
+    fn project_epoch(&self, project: &str) -> Option<u64> {
+        match self.projects.get(project) {
+            Some(g) => (!g.paused).then_some(g.generation),
+            None => Some(0),
+        }
+    }
+    fn gate(&mut self, project: &str, pause: bool) -> Result<()> {
+        let gate = self.projects.entry(project.into()).or_default();
+        ensure!(gate.paused != pause, "unchanged");
+        if pause {
+            gate.generation = gate.generation.checked_add(1).context("generation")?;
+        }
+        gate.paused = pause;
+        Ok(())
+    }
+
     fn matches(&self, r: &Target) -> bool {
         self.enabled
             && self.unmetered
@@ -72,6 +96,20 @@ impl State {
 pub(crate) fn configure(opts: &[&str]) -> Result<Value> {
     match opts {
         ["status"] => {}
+        [mode @ ("pause" | "resume"), project, "--confirm"] => {
+            ensure!(summary(project) && journal::allowed(project));
+            store::edit(STATE, |p: &mut State| {
+                if *mode == "pause" {
+                    ensure!(
+                        read()?
+                            .iter()
+                            .any(|t| !t.personal() && t.project == *project),
+                        "unknown project"
+                    );
+                }
+                p.gate(project, *mode == "pause")
+            })?;
+        }
         ["conversation", "on", "--confirm"] => {
             let rows = config::load()?;
             store::edit(STATE, |p: &mut State| {
@@ -152,7 +190,7 @@ pub(crate) fn configure(opts: &[&str]) -> Result<Value> {
             })?;
         }
         _ => bail!(
-            "expected on <workers> --confirm, off, repair|conversation on --confirm, repair|conversation off, or status"
+            "expected on <workers> --confirm, off, pause|resume <project> --confirm, repair|conversation on --confirm, repair|conversation off, or status"
         ),
     }
     Ok(status())
@@ -168,7 +206,13 @@ pub(super) fn status() -> Value {
         .map(|r| json!({"id":r.id,"repliedAt":p.replies.get(&r.id),"lastRepair":p.fixes.get(&r.id),"policyCase":p.policies.get(&r.id).map(|v|&v.key)}))
         .collect();
     let active = p.enabled && p.unmetered;
-    json!({"enabled":active,"repairEnabled":active && p.repair,"conversationEnabled":active && p.conversation>0,"renewalRequired":p.enabled && !p.unmetered,
+    let paused: Vec<_> = p
+        .projects
+        .iter()
+        .filter(|(k, v)| v.paused && summary(k) && journal::allowed(k))
+        .map(|(k, _)| k)
+        .collect();
+    json!({"enabled":active,"pausedProjects":paused,"repairEnabled":active && p.repair,"conversationEnabled":active && p.conversation>0,"renewalRequired":p.enabled && !p.unmetered,
         "fault":active && (p.fault || workers.len()!=p.workers.len()),"workers":workers,
         "last":p.last,"interval":PERIOD,"requests24h":p.requests(now())})
 }
@@ -248,6 +292,28 @@ pub(super) struct Case {
     assessment: Option<repair::Assessment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recovered_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure: Option<evidence::Failure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review: Option<Review>,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Review {
+    Confirmed,
+    Objection,
+    Insufficient,
+}
+impl Review {
+    fn decide(proof: &Proof, answer: Action) -> Self {
+        if matches!(proof, Proof::Blocked) {
+            Self::Insufficient
+        } else if answer == Action::Accept {
+            Self::Confirmed
+        } else {
+            Self::Objection
+        }
+    }
 }
 impl Case {
     // Older cases only carry the display label and the stable source key.
@@ -274,6 +340,21 @@ impl Case {
                 && t.from.ends_with(":main")
                 && t.to.ends_with(":main")
         );
+        if self.review.is_some() {
+            ensure!(
+                t.from != t.to
+                    && t.events
+                        .iter()
+                        .any(|e| e.kind == Kind::Note && e.actor == t.from && e.receipt.is_some())
+            );
+        }
+        if let Some(f) = &self.failure {
+            ensure!(
+                self.lane(t.task.as_deref().unwrap_or_default(), &t.title)
+                    .is_some()
+                    && f.valid(self)
+            );
+        }
         if let Some(a) = &self.assessment {
             ensure!(a.valid(self));
         }
@@ -325,6 +406,8 @@ fn signal(
             patch: None,
             assessment: None,
             recovered_at: None,
+            failure: None,
+            review: None,
         },
         title: if summary(title) {
             title.into()
@@ -430,6 +513,7 @@ fn observations(db: &Snapshot, time: i64) -> Vec<Signal> {
                 &format!("{} · {}", l.code, fault.label()),
                 r.project.as_deref().unwrap_or("项目监测"),
             );
+            s.case.failure = evidence::capture(l, &s.case);
             s.samples = l
                 .events
                 .iter()
@@ -652,6 +736,12 @@ async fn consult(
     detail: Option<Fault>,
 ) -> Result<(Answer, String)> {
     let mut prompt = question(s.case.fault, review, detail);
+    if let Some(capture) = &s.case.failure {
+        prompt.push_str(&format!(
+            " 同一次失败的计时与步骤摘要 {}。没有记录的原因不得推断。",
+            capture.observation()
+        ));
+    }
     if !s.samples.is_empty() {
         let stats = Repair::build(s);
         prompt.push_str(&format!(
@@ -1026,7 +1116,11 @@ fn duplicate(board: &Board, s: &Signal) -> bool {
 fn begin(s: &Signal, from: &Target, to: &Target) -> Result<Option<String>> {
     let keys = members(&config::load()?);
     store::edit(FILE, |b: &mut Board| {
-        if duplicate(b, s) {
+        if store::read::<State>(STATE)?
+            .project_epoch(&s.project)
+            .is_none()
+            || duplicate(b, s)
+        {
             return Ok(None);
         }
         if let Some(t) = b.iter_mut().find(|t| repeat_schedule(t, s)) {
@@ -1221,7 +1315,22 @@ async fn investigate(
         None,
     )?;
     let (verdict, ticket) = consult(grant, from, s, Some((plan.action, &proof)), detail).await?;
-    record(id, Kind::Note, &verdict.note, Some(ticket), None)?;
+    // Keep the reviewer receipt and the typed decision in a single revision.
+    store::edit(FILE, |b: &mut Board| {
+        let t = b.iter_mut().find(|t| t.id == id).context("missing")?;
+        let case = t.automation.as_mut().context("manual")?;
+        ensure!(case.stage == Stage::Working && case.key == s.case.key && case.review.is_none());
+        case.review = Some(Review::decide(&proof, verdict.action));
+        t.events.push(Event {
+            actor: t.from.clone(),
+            kind: Kind::Note,
+            at: now(),
+            text: verdict.note,
+            receipt: Some(ticket),
+            evidence: None,
+        });
+        t.validate()
+    })?;
     let mut result = agree(proof, verdict.action);
     let installed = result.0 == Stage::Tested
         && match &result.1 {
@@ -1409,6 +1518,7 @@ async fn cycle(
     let board = read()?;
     follow_up(&board, &live, rows, p, readings)?;
     let mut queue = problems(&live, rows, now());
+    queue.retain(|s| p.project_epoch(&s.project).is_some());
     if p.repair {
         repair::catch_up(scans, p, rows, &board, &queue).await?;
     }
@@ -1440,6 +1550,9 @@ async fn cycle(
         let mut batch = vec![];
         let mut waiting = vec![];
         for s in queue {
+            if state.project_epoch(&s.project).is_none() {
+                continue;
+            }
             let pair = if let Some(t) = board.iter().find(|t| repeat_schedule(t, &s)) {
                 let worker = |id: &str| {
                     free.iter()
